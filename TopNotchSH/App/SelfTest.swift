@@ -214,44 +214,48 @@ final class SelfTest {
         await type("exit\r")
         check("exiting the shell closes its tab", await until(4) { workspace.tabs.count == 1 && workspace.activeTab === tab1 })
 
-        // ⌘R reset
+        // ⌘R fixes the input modes and leaves the screen alone; ⌘⇧R resets everything
         let terminal = tab1.view.getTerminal()
-        await type("printf '\\e[?1003h\\e[?1006h\\e[?1h\\e[?1049h'\r")
+        await type("printf '\\e[?1003h\\e[?1006h\\e[?1h\\e[?1049h'; echo still-here\r")
         check("program can enable mouse reporting", await until { terminal.mouseMode != .off && terminal.isCurrentBufferAlternate })
         await key(kVK_ANSI_R, .command)
         check("⌘R turns off mouse reporting", await until { terminal.mouseMode == .off })
-        check("⌘R leaves the alternate screen", !terminal.isCurrentBufferAlternate)
+        check("⌘R keeps the screen", terminal.isCurrentBufferAlternate && hasLine(tab1, "still-here"), tail(tab1))
+        await type("echo typed-before-reset")
+        await key(kVK_ANSI_R, .command)
+        await type("\r")
+        check("⌘R keeps a half-typed command", await until { self.hasLine(tab1, "typed-before-reset") }, tail(tab1))
+        await key(kVK_ANSI_R, [.command, .shift])
+        check("⌘⇧R leaves the alternate screen", await until { !terminal.isCurrentBufferAlternate })
         await type("echo after-reset\r")
-        check("shell still works after ⌘R", await until { self.hasLine(tab1, "after-reset") }, tail(tab1))
+        check("shell still works after ⌘⇧R", await until { self.hasLine(tab1, "after-reset") }, tail(tab1))
 
-        // ⌘R after a program like Claude Code (kitty keyboard on the main
-        // screen) or tmux over a dropped SSH connection (alternate screen).
+        // A program like Claude Code that leaves the kitty keyboard on.
         await type("clear; seq 1 5; printf '\\e[>1u\\e[?2004h\\e[5 q'\r")
         check("program can enable the kitty keyboard", await until { !terminal.keyboardEnhancementFlags.isEmpty }, tail(tab1))
         await sleep(0.3)
-        let rowBefore = terminal.buffer.y
+        let screenBefore = visibleText(tab1)
         await key(kVK_ANSI_R, .command)
         check("⌘R turns off the kitty keyboard", await until { terminal.keyboardEnhancementFlags.isEmpty })
-        await sleep(0.4)
-        check("⌘R keeps the cursor below existing text", terminal.buffer.y >= rowBefore,
-              "before \(rowBefore), after \(terminal.buffer.y)\n\(tail(tab1))")
+        await sleep(0.3)
+        check("⌘R changes nothing on screen", visibleText(tab1) == screenBefore, visibleText(tab1))
         await type("sleep 30\r")
         await sleep(0.5)
         await key(kVK_ANSI_C, .control)
         await type("echo after-kitty\r")
         check("⌃C works after ⌘R", await until { self.hasLine(tab1, "after-kitty") }, tail(tab1))
-        check("lines above the prompt are untouched", ["1", "2", "3", "4", "5"].allSatisfy { self.hasLine(tab1, $0) }, text(tab1))
 
+        // tmux over an SSH connection that dropped.
         await type("echo before-ssh; printf '\\e[?1049h\\e[>1u\\e[?1003h\\e[?1h'; echo 'Connection closed.'\r")
         _ = await until { terminal.isCurrentBufferAlternate && !terminal.keyboardEnhancementFlags.isEmpty }
         await sleep(0.3)
-        await key(kVK_ANSI_R, .command)
-        check("⌘R leaves the alternate screen with the kitty keyboard off",
+        await key(kVK_ANSI_R, [.command, .shift])
+        check("⌘⇧R leaves the alternate screen with the kitty keyboard off",
               await until { !terminal.isCurrentBufferAlternate && terminal.keyboardEnhancementFlags.isEmpty && terminal.mouseMode == .off })
         await type("echo after-ssh\r")
-        check("shell works after a dropped connection and ⌘R", await until { self.hasLine(tab1, "after-ssh") }, tail(tab1))
+        check("shell works after a dropped connection and ⌘⇧R", await until { self.hasLine(tab1, "after-ssh") }, tail(tab1))
         check("text before the program is untouched", hasLine(tab1, "before-ssh"), tail(tab1))
-        log("  terminal after ⌘R:\n\(tail(tab1))")
+        log("  terminal after ⌘⇧R:\n\(tail(tab1))")
 
         // Mouse wheel reporting
         await type("printf '\\e[?1000h\\e[?1006h'; cat -v\r")

@@ -18,7 +18,10 @@ enum HotkeyAction: String, CaseIterable, Codable, CodingKeyRepresentable, Identi
     case find
     case findNext
     case findPrevious
-    case resetTerminal
+    /// Stored under the name it had when it was the only reset, so shortcuts
+    /// saved by earlier versions keep working.
+    case resetInputModes = "resetTerminal"
+    case resetTerminal = "resetTerminalFully"
     case increaseFontSize
     case decreaseFontSize
     case resetFontSize
@@ -41,7 +44,7 @@ enum HotkeyAction: String, CaseIterable, Codable, CodingKeyRepresentable, Identi
         case .newTab, .closeTab, .reopenClosedTab, .nextTab, .previousTab, .detachTab,
              .nextWorkspace, .previousWorkspace, .togglePin:
             .notch
-        case .find, .findNext, .findPrevious, .resetTerminal, .increaseFontSize, .decreaseFontSize, .resetFontSize:
+        case .find, .findNext, .findPrevious, .resetInputModes, .resetTerminal, .increaseFontSize, .decreaseFontSize, .resetFontSize:
             .terminal
         }
     }
@@ -61,7 +64,8 @@ enum HotkeyAction: String, CaseIterable, Codable, CodingKeyRepresentable, Identi
         case .find: "Find"
         case .findNext: "Find next"
         case .findPrevious: "Find previous"
-        case .resetTerminal: "Reset terminal input modes"
+        case .resetInputModes: "Reset input modes"
+        case .resetTerminal: "Reset terminal fully"
         case .increaseFontSize: "Increase font size"
         case .decreaseFontSize: "Decrease font size"
         case .resetFontSize: "Reset font size"
@@ -83,7 +87,8 @@ enum HotkeyAction: String, CaseIterable, Codable, CodingKeyRepresentable, Identi
         case .find: .command(kVK_ANSI_F)
         case .findNext: .command(kVK_ANSI_G)
         case .findPrevious: .commandShift(kVK_ANSI_G)
-        case .resetTerminal: .command(kVK_ANSI_R)
+        case .resetInputModes: .command(kVK_ANSI_R)
+        case .resetTerminal: .commandShift(kVK_ANSI_R)
         case .increaseFontSize: .command(kVK_ANSI_Equal)
         case .decreaseFontSize: .command(kVK_ANSI_Minus)
         case .resetFontSize: .command(kVK_ANSI_0)

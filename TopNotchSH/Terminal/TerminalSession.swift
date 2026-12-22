@@ -223,13 +223,25 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable {
 
     // MARK: - Commands
 
-    /// Puts the terminal back the way the shell expects it, after a program
-    /// exits without cleaning up (for example when an SSH connection drops):
-    /// keyboard and mouse modes, bracketed paste, cursor keys, the alternate
-    /// screen, scroll region, colours and cursor style. If the shell is at its
-    /// prompt, it is asked for a fresh one, just like pressing ⌃C.
+    /// Fixes keys, mouse and pasting after a program exits without cleaning up
+    /// (for example when an SSH connection drops). Everything on screen stays.
     func resetInputModes() {
-        resetDisplayState()
+        view.feed(byteArray: TerminalModes.inputReset(atPrompt: !isRunningCommand)[...])
+    }
+
+    /// Puts the whole terminal back to normal: the input modes, and also the
+    /// alternate screen, scroll region, colours and cursor. If the shell is at
+    /// its prompt, it is asked for a fresh one, just like pressing ⌃C.
+    func resetTerminal() {
+        let terminal = view.getTerminal()
+        view.feed(byteArray: TerminalModes.fullReset(inAlternateScreen: terminal.isCurrentBufferAlternate)[...])
+        terminal.softReset()
+        let terminalSettings = appliedSettings ?? settings.settings.terminal
+        terminal.setCursorStyle(CursorStyle(terminalSettings.cursorShape, blinks: terminalSettings.cursorBlinks))
+        // Start on a clean line, so the next prompt doesn't land in old text.
+        if terminal.buffer.x > 0 {
+            view.feed(text: "\r\n")
+        }
         view.selectNone()
         scrollFollow.reset()
         view.scroll(toPosition: 1)
@@ -237,19 +249,6 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable {
 
         if let process, process.shellPid > 0, !isRunningCommand {
             kill(process.shellPid, SIGINT)
-        }
-    }
-
-    /// Resets the terminal's own state without touching the shell.
-    private func resetDisplayState() {
-        let terminal = view.getTerminal()
-        view.feed(byteArray: TerminalModes.resetSequence(inAlternateScreen: terminal.isCurrentBufferAlternate)[...])
-        terminal.softReset()
-        let terminalSettings = appliedSettings ?? settings.settings.terminal
-        terminal.setCursorStyle(CursorStyle(terminalSettings.cursorShape, blinks: terminalSettings.cursorBlinks))
-        // Start on a clean line, so the next prompt doesn't land in old text.
-        if terminal.buffer.x > 0 {
-            view.feed(text: "\r\n")
         }
     }
 
@@ -418,7 +417,6 @@ extension TerminalSession: LocalProcessDelegate {
     nonisolated func processTerminated(_ source: LocalProcess, exitCode: Int32?) {
         Task { @MainActor in
             self.process = nil
-            self.resetDisplayState()
             self.onExit?()
         }
     }

@@ -128,8 +128,10 @@ final class NotchCoordinator: ObservableObject {
                 $0.sizing.openWidth = preset.width
                 $0.sizing.openHeight = preset.height
             }
-        case .resetTerminal:
+        case .resetInputModes:
             focusedSession?.resetInputModes()
+        case .resetTerminal:
+            focusedSession?.resetTerminal()
         case .adjustFontSize(let delta):
             settings.update {
                 $0.terminal.fontSize = ($0.terminal.fontSize + delta).clamped(to: TerminalSettings.fontSizeRange)

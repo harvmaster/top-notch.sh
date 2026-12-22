@@ -431,7 +431,7 @@ private struct HotkeysPage: View {
                     Text(title(for: scope))
                 } footer: {
                     if scope == .terminal {
-                        Caption("Reset fixes a terminal left in a bad state by a crashed program, e.g. mouse movement printing junk or arrow keys misbehaving.")
+                        Caption("Reset input modes fixes keys and mouse after a program crashes, e.g. mouse movement printing junk, and keeps everything on screen. Reset terminal fully also leaves a full-screen program's view and starts a fresh prompt.")
                     }
                 }
             }

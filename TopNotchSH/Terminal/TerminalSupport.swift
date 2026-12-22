@@ -52,36 +52,44 @@ enum TerminalFont {
     }
 }
 
-/// Escape sequences that return the terminal to a sane input state.
+/// Escape sequences that undo the modes a program left behind.
 enum TerminalModes {
     /// Pops every kitty keyboard mode a program pushed. Programs such as
     /// Claude Code turn it on, and while it is on, keys like ⌃C reach the
     /// shell as escape sequences it doesn't understand.
-    static let popKeyboardModes = "\u{1b}[<99u"
+    private static let popKeyboardModes = "\u{1b}[<99u"
 
-    /// Input modes a program may have left on.
-    static let inputModes = [
+    private static let mouseAndFocus = [
         "\u{1b}[?9l", "\u{1b}[?1000l", "\u{1b}[?1002l", "\u{1b}[?1003l", // mouse reporting
         "\u{1b}[?1004l",                     // focus reporting
         "\u{1b}[?1005l", "\u{1b}[?1006l", "\u{1b}[?1015l", "\u{1b}[?1016l", // mouse encodings
+    ].joined()
+
+    /// Modes that shells also turn on for their own prompt.
+    private static let sharedWithShell = [
         "\u{1b}[?2004l",                     // bracketed paste
         "\u{1b}[?1l", "\u{1b}>",             // normal cursor keys and keypad
     ].joined()
 
-    /// The sequence that undoes whatever a program left behind.
+    /// Resets how keys, the mouse and pasting are sent, and nothing else: the
+    /// text, cursor and current screen stay as they are.
+    ///
+    /// At its prompt, the shell has just chosen the shared modes itself, so
+    /// they are kept. Without bracketed paste, for example, zsh would run a
+    /// multi-line paste line by line.
+    static func inputReset(atPrompt: Bool) -> [UInt8] {
+        Array((popKeyboardModes + mouseAndFocus + (atPrompt ? "" : sharedWithShell)).utf8)
+    }
+
+    /// Resets the input modes and leaves the alternate screen.
     ///
     /// Keyboard modes are kept per screen, so they are popped on the
     /// alternate screen before leaving it, and again on the main screen.
     /// Leaving the alternate screen also restores the cursor saved when the
     /// program started, so it is only sent when the alternate screen is on:
     /// otherwise the cursor would jump to a stale position.
-    static func resetSequence(inAlternateScreen: Bool) -> [UInt8] {
-        var sequence = ""
-        if inAlternateScreen {
-            sequence += popKeyboardModes + "\u{1b}[?1049l"
-        }
-        sequence += popKeyboardModes + inputModes
-        return Array(sequence.utf8)
+    static func fullReset(inAlternateScreen: Bool) -> [UInt8] {
+        Array((inAlternateScreen ? popKeyboardModes + "\u{1b}[?1049l" : "").utf8) + inputReset(atPrompt: false)
     }
 }
 

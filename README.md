@@ -64,7 +64,8 @@ Everything else works like a normal terminal: it runs your usual shell (zsh by d
 | ⌘F | Find (⌘G / ⌘⇧G for next / previous) |
 | ⌘= / ⌘- / ⌘0 | Bigger / smaller / normal text |
 | ⌘⇧1 / 2 / 3 | Small / medium / large size |
-| ⌘R | Fix a terminal that's acting strangely (see below) |
+| ⌘R | Fix keys and mouse that are acting strangely (see below) |
+| ⌘⇧R | Reset the terminal fully and get a fresh prompt (see below) |
 | ⌘← / ⌘→ | Jump to the start / end of the line |
 | ⌥← / ⌥→ | Jump one word left / right |
 | ⌘⌫ | Delete the whole line |
@@ -99,7 +100,9 @@ Your tabs reopen in their folders after an update.
 Another app, or macOS itself, might be using it. Top NotchSH warns you in Settings → Hotkeys when it can tell. Pick a different shortcut there.
 
 **Moving the mouse prints strange characters, or the arrow keys or ⌃C stop working.**
-A program probably closed without tidying up, for example when an SSH connection drops. Press **⌘R** to put the terminal back to normal and get a fresh prompt. Your shell, its history and the text on screen are untouched.
+A program probably closed without tidying up, for example when an SSH connection drops. Press **⌘R** to put the keys and mouse back to normal. Everything on screen stays as it is.
+
+If that isn't enough, for example because the closed program's screen is still showing, press **⌘⇧R** for a full reset. It leaves that screen, puts the cursor and colours back to normal and gives you a fresh prompt. Your shell and its history are untouched, but anything on the closed program's screen is gone.
 
 **A command says it isn't allowed to control another app, or to use the camera or microphone.**
 macOS asks permission for Top NotchSH on behalf of the commands you run. Allow it in the prompt, or later in **System Settings → Privacy & Security**.

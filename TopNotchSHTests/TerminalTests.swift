@@ -35,35 +35,64 @@ final class TerminalKeyMapTests: XCTestCase {
         XCTAssertNil(action(kVK_LeftArrow, [.option, .shift]))
         XCTAssertNil(action(kVK_ANSI_R))
     }
+}
 
-    func testResetSequenceDisablesInputModes() {
-        let sequence = String(decoding: TerminalModes.resetSequence(inAlternateScreen: false), as: UTF8.self)
-        for mode in ["1000", "1002", "1003", "1004", "1006", "2004"] {
-            XCTAssertTrue(sequence.contains("\u{1b}[?\(mode)l"), "missing reset for mode \(mode)")
-        }
-        XCTAssertTrue(sequence.contains(TerminalModes.popKeyboardModes))
+final class TerminalResetTests: XCTestCase {
+    private var terminal: Terminal!
+    private let delegate = HeadlessDelegate()
+
+    override func setUp() {
+        terminal = Terminal(delegate: delegate, options: TerminalOptions(cols: 40, rows: 10))
     }
 
-    /// Leaving the alternate screen restores a saved cursor, so it must only
-    /// happen when the alternate screen is actually on.
-    func testOnlyLeavesTheAlternateScreenWhenOnIt() {
-        let main = String(decoding: TerminalModes.resetSequence(inAlternateScreen: false), as: UTF8.self)
-        let alternate = String(decoding: TerminalModes.resetSequence(inAlternateScreen: true), as: UTF8.self)
-        XCTAssertFalse(main.contains("\u{1b}[?1049l"))
-        XCTAssertTrue(alternate.contains("\u{1b}[?1049l"))
+    private var screen: [String] {
+        (0..<terminal.rows).map { terminal.getLine(row: $0)?.translateToString(trimRight: true) ?? "" }
+    }
+
+    /// What tmux or a full-screen editor looks like while it is running.
+    private func startFullScreenProgram() {
+        terminal.feed(text: "$ ssh host\r\n")
+        terminal.feed(text: "\u{1b}[?1049h\u{1b}[>1u\u{1b}[?1003h\u{1b}[?1006h\u{1b}[?1004h\u{1b}[?2004h\u{1b}[?1h\u{1b}[3;8r")
+        terminal.feed(text: "\u{1b}[4;1Hremote text\r\n> typing")
+    }
+
+    /// ⌘R must not change anything you can see.
+    func testInputResetKeepsTheScreen() {
+        startFullScreenProgram()
+        let before = screen, cursor = (terminal.buffer.x, terminal.buffer.y)
+
+        terminal.feed(byteArray: TerminalModes.inputReset(atPrompt: false))
+
+        XCTAssertTrue(terminal.keyboardEnhancementFlags.isEmpty)
+        XCTAssertEqual(terminal.mouseMode, .off)
+        XCTAssertFalse(terminal.bracketedPasteMode)
+        XCTAssertFalse(terminal.applicationCursor)
+        XCTAssertTrue(terminal.isCurrentBufferAlternate)
+        XCTAssertEqual(screen, before)
+        XCTAssertEqual(terminal.buffer.x, cursor.0)
+        XCTAssertEqual(terminal.buffer.y, cursor.1)
+        XCTAssertEqual(terminal.buffer.scrollTop, 2, "a live program still relies on its scroll region")
+    }
+
+    /// The shell turns bracketed paste on for its own prompt. Without it, a
+    /// multi-line paste would run straight away.
+    func testInputResetAtThePromptKeepsWhatTheShellChose() {
+        terminal.feed(text: "\u{1b}[?2004h\u{1b}[?1h$ half typed\u{1b}[?1003h\u{1b}[>1u")
+        terminal.feed(byteArray: TerminalModes.inputReset(atPrompt: true))
+        XCTAssertTrue(terminal.bracketedPasteMode)
+        XCTAssertTrue(terminal.applicationCursor)
+        XCTAssertEqual(terminal.mouseMode, .off)
+        XCTAssertTrue(terminal.keyboardEnhancementFlags.isEmpty)
+        XCTAssertEqual(screen.first, "$ half typed")
     }
 
     /// Replays what a program like Claude Code inside tmux leaves behind,
-    /// then checks the reset undoes all of it without moving the cursor.
-    func testResetUndoesWhatAProgramLeftBehind() {
-        let terminal = Terminal(delegate: HeadlessDelegate(), options: TerminalOptions(cols: 40, rows: 10))
-        terminal.feed(text: "$ ssh host\r\n")
-        terminal.feed(text: "\u{1b}[?1049h\u{1b}[>1u\u{1b}[?1003h\u{1b}[?2004h\u{1b}[?1h\u{1b}[3;8r")
+    /// then checks the full reset undoes all of it.
+    func testFullResetUndoesWhatAProgramLeftBehind() {
+        startFullScreenProgram()
         terminal.feed(text: "\u{1b}[?1049h\u{1b}[>1u\u{1b}[>1u")   // a nested program
-        XCTAssertTrue(terminal.isCurrentBufferAlternate)
-        XCTAssertFalse(terminal.keyboardEnhancementFlags.isEmpty)
 
-        terminal.feed(byteArray: TerminalModes.resetSequence(inAlternateScreen: terminal.isCurrentBufferAlternate))
+        terminal.feed(byteArray: TerminalModes.fullReset(inAlternateScreen: terminal.isCurrentBufferAlternate))
         terminal.softReset()
 
         XCTAssertFalse(terminal.isCurrentBufferAlternate)
@@ -73,13 +102,15 @@ final class TerminalKeyMapTests: XCTestCase {
         XCTAssertFalse(terminal.applicationCursor)
         XCTAssertEqual(terminal.buffer.scrollTop, 0)
         XCTAssertEqual(terminal.buffer.scrollBottom, 9)
+        XCTAssertEqual(screen.first, "$ ssh host")
         // Back where the program started, just below "$ ssh host".
         XCTAssertEqual(terminal.buffer.y, 1)
         XCTAssertEqual(terminal.buffer.x, 0)
 
-        // A second reset on the main screen must not move the cursor.
+        // A second reset on the main screen must not move the cursor: leaving
+        // the alternate screen would restore a stale one.
         terminal.feed(text: "$ ")
-        terminal.feed(byteArray: TerminalModes.resetSequence(inAlternateScreen: terminal.isCurrentBufferAlternate))
+        terminal.feed(byteArray: TerminalModes.fullReset(inAlternateScreen: terminal.isCurrentBufferAlternate))
         terminal.softReset()
         XCTAssertEqual(terminal.buffer.y, 1)
         XCTAssertEqual(terminal.buffer.x, 2)

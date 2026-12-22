@@ -31,7 +31,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.terminal.fontSize, 17)
         XCTAssertEqual(settings.terminal.theme, .classic)
         XCTAssertEqual(settings.chord(for: .newTab), .command(kVK_ANSI_N))
-        XCTAssertEqual(settings.chord(for: .resetTerminal), .command(kVK_ANSI_R))
+        XCTAssertEqual(settings.chord(for: .resetInputModes), .command(kVK_ANSI_R))
         XCTAssertEqual(settings.padding, PaddingSettings())
     }
 
@@ -72,9 +72,20 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(Set(chords).count, chords.count)
     }
 
-    func testResetHotkeyDefaultsToCommandR() {
-        XCTAssertEqual(HotkeyAction.resetTerminal.defaultChord, KeyChord(.command, kVK_ANSI_R))
+    func testResetHotkeys() {
+        XCTAssertEqual(HotkeyAction.resetInputModes.defaultChord, .command(kVK_ANSI_R))
+        XCTAssertEqual(HotkeyAction.resetTerminal.defaultChord, .commandShift(kVK_ANSI_R))
+        XCTAssertEqual(HotkeyAction.resetInputModes.scope, .terminal)
         XCTAssertEqual(HotkeyAction.resetTerminal.scope, .terminal)
+    }
+
+    /// Up to 0.1.2 there was one reset, saved as "resetTerminal". Whatever it
+    /// was bound to must stay the gentle reset, and the full one gets ⌘⇧R.
+    func testResetShortcutsSavedByEarlierVersions() throws {
+        try writeSettings(#"{"hotkeys":{"resetTerminal":{"modifiers":1048576,"keyCode":15}}}"#)
+        let settings = try XCTUnwrap(config.settings.load(defaults: AppSettings()))
+        XCTAssertEqual(settings.chord(for: .resetInputModes), .command(kVK_ANSI_R))
+        XCTAssertEqual(settings.chord(for: .resetTerminal), .commandShift(kVK_ANSI_R))
     }
 
     func testSuggestedPresetHotkeySkipsUsedDigits() {
