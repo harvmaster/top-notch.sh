@@ -3,7 +3,6 @@ import Foundation
 /// A user intent, independent of how it was triggered (hotkey, menu, button).
 enum Command: Equatable {
     case toggleNotch
-    case closeNotch
     case showSettings
     case newTab
     case closeTab
@@ -20,6 +19,7 @@ enum Command: Equatable {
     case applySizePreset(SizePreset)
     case togglePin
     case find(FindDirection)
+    case resetInputModes
     case resetTerminal
     case adjustFontSize(delta: Double)
     case resetFontSize
@@ -39,6 +39,7 @@ enum Command: Equatable {
         case .find: self = .find(.show)
         case .findNext: self = .find(.next)
         case .findPrevious: self = .find(.previous)
+        case .resetInputModes: self = .resetInputModes
         case .resetTerminal: self = .resetTerminal
         case .increaseFontSize: self = .adjustFontSize(delta: 1)
         case .decreaseFontSize: self = .adjustFontSize(delta: -1)

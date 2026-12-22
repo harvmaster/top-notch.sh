@@ -6,8 +6,10 @@ options:
   xcodeVersion: "16.0"
 settings:
   base:
-    # The release version. Also the build number, which Sparkle compares.
+    # The release version. CI publishes betas of it until it is tagged.
     MARKETING_VERSION: "0.1.2"
+    # The build number, which Sparkle compares. Betas get their own (0.1.3b1).
+    CURRENT_PROJECT_VERSION: "$(MARKETING_VERSION)"
     # Where releases (DMG + appcast.xml) are published.
     GITHUB_REPOSITORY: harvmaster/top-notch.sh
     SWIFT_VERSION: "5.0"
@@ -61,7 +63,7 @@ targets:
         CFBundleDisplayName: Top NotchSH
         CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"
         CFBundleExecutable: "$(EXECUTABLE_NAME)"
-        CFBundleVersion: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundlePackageType: APPL
         LSMinimumSystemVersion: "14.0"

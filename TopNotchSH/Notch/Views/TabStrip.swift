@@ -238,7 +238,10 @@ private struct TabItem: View {
                         isFieldFocused = true
                     }
                     .onSubmit(commit)
-                    .onExitCommand { isRenaming = false }
+                    .onExitCommand {
+                        isRenaming = false
+                        session.focus()
+                    }
                     .onChange(of: isFieldFocused) { _, focused in
                         if !focused { commit() }
                     }

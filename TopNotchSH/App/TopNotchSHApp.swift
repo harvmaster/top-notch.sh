@@ -29,7 +29,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     override init() {
         #if DEBUG
-        model = SelfTest.isRequested ? AppModel(config: SelfTest.config) : AppModel()
+        model = if SelfTest.isRequested {
+            AppModel(config: SelfTest.config)
+        } else if Self.isHostingUnitTests {
+            AppModel(config: Self.unitTestConfig)
+        } else {
+            AppModel()
+        }
         #else
         model = AppModel()
         #endif
@@ -39,6 +45,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             .dropFirst()
             .sink { [weak self] _ in self?.objectWillChange.send() }
     }
+
+    #if DEBUG
+    /// Unit tests run inside the app and build what they need themselves. The
+    /// app around them must not open your settings, show a second notch or
+    /// claim the global shortcut.
+    private static let isHostingUnitTests = NSClassFromString("XCTestCase") != nil
+        || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
+    private static let unitTestConfig = ConfigDirectory(
+        url: FileManager.default.temporaryDirectory.appending(path: "top-notchsh-unit-tests", directoryHint: .isDirectory)
+    )
+    #endif
 
     var menuBarIconBinding: Binding<Bool> {
         model.settings.binding(\.general.showMenuBarIcon)
@@ -51,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             SelfTest(model: model).start()
             return
         }
+        if Self.isHostingUnitTests { return }
         #endif
         model.start()
     }

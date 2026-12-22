@@ -66,7 +66,7 @@ final class SelfTest {
         }
         defer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         await sleep(1)
-        guard let notch = model.coordinator.controllers.values.first else {
+        guard let notch = model.coordinator.notchUnderPointer else {
             check("a notch panel exists", false)
             return
         }
@@ -214,44 +214,48 @@ final class SelfTest {
         await type("exit\r")
         check("exiting the shell closes its tab", await until(4) { workspace.tabs.count == 1 && workspace.activeTab === tab1 })
 
-        // ⌘R reset
+        // ⌘R fixes the input modes and leaves the screen alone; ⌘⇧R resets everything
         let terminal = tab1.view.getTerminal()
-        await type("printf '\\e[?1003h\\e[?1006h\\e[?1h\\e[?1049h'\r")
+        await type("printf '\\e[?1003h\\e[?1006h\\e[?1h\\e[?1049h'; echo still-here\r")
         check("program can enable mouse reporting", await until { terminal.mouseMode != .off && terminal.isCurrentBufferAlternate })
         await key(kVK_ANSI_R, .command)
         check("⌘R turns off mouse reporting", await until { terminal.mouseMode == .off })
-        check("⌘R leaves the alternate screen", !terminal.isCurrentBufferAlternate)
+        check("⌘R keeps the screen", terminal.isCurrentBufferAlternate && hasLine(tab1, "still-here"), tail(tab1))
+        await type("echo typed-before-reset")
+        await key(kVK_ANSI_R, .command)
+        await type("\r")
+        check("⌘R keeps a half-typed command", await until { self.hasLine(tab1, "typed-before-reset") }, tail(tab1))
+        await key(kVK_ANSI_R, [.command, .shift])
+        check("⌘⇧R leaves the alternate screen", await until { !terminal.isCurrentBufferAlternate })
         await type("echo after-reset\r")
-        check("shell still works after ⌘R", await until { self.hasLine(tab1, "after-reset") }, tail(tab1))
+        check("shell still works after ⌘⇧R", await until { self.hasLine(tab1, "after-reset") }, tail(tab1))
 
-        // ⌘R after a program like Claude Code (kitty keyboard on the main
-        // screen) or tmux over a dropped SSH connection (alternate screen).
+        // A program like Claude Code that leaves the kitty keyboard on.
         await type("clear; seq 1 5; printf '\\e[>1u\\e[?2004h\\e[5 q'\r")
         check("program can enable the kitty keyboard", await until { !terminal.keyboardEnhancementFlags.isEmpty }, tail(tab1))
         await sleep(0.3)
-        let rowBefore = terminal.buffer.y
+        let screenBefore = visibleText(tab1)
         await key(kVK_ANSI_R, .command)
         check("⌘R turns off the kitty keyboard", await until { terminal.keyboardEnhancementFlags.isEmpty })
-        await sleep(0.4)
-        check("⌘R keeps the cursor below existing text", terminal.buffer.y >= rowBefore,
-              "before \(rowBefore), after \(terminal.buffer.y)\n\(tail(tab1))")
+        await sleep(0.3)
+        check("⌘R changes nothing on screen", visibleText(tab1) == screenBefore, visibleText(tab1))
         await type("sleep 30\r")
         await sleep(0.5)
         await key(kVK_ANSI_C, .control)
         await type("echo after-kitty\r")
         check("⌃C works after ⌘R", await until { self.hasLine(tab1, "after-kitty") }, tail(tab1))
-        check("lines above the prompt are untouched", ["1", "2", "3", "4", "5"].allSatisfy { self.hasLine(tab1, $0) }, text(tab1))
 
+        // tmux over an SSH connection that dropped.
         await type("echo before-ssh; printf '\\e[?1049h\\e[>1u\\e[?1003h\\e[?1h'; echo 'Connection closed.'\r")
         _ = await until { terminal.isCurrentBufferAlternate && !terminal.keyboardEnhancementFlags.isEmpty }
         await sleep(0.3)
-        await key(kVK_ANSI_R, .command)
-        check("⌘R leaves the alternate screen with the kitty keyboard off",
+        await key(kVK_ANSI_R, [.command, .shift])
+        check("⌘⇧R leaves the alternate screen with the kitty keyboard off",
               await until { !terminal.isCurrentBufferAlternate && terminal.keyboardEnhancementFlags.isEmpty && terminal.mouseMode == .off })
         await type("echo after-ssh\r")
-        check("shell works after a dropped connection and ⌘R", await until { self.hasLine(tab1, "after-ssh") }, tail(tab1))
+        check("shell works after a dropped connection and ⌘⇧R", await until { self.hasLine(tab1, "after-ssh") }, tail(tab1))
         check("text before the program is untouched", hasLine(tab1, "before-ssh"), tail(tab1))
-        log("  terminal after ⌘R:\n\(tail(tab1))")
+        log("  terminal after ⌘⇧R:\n\(tail(tab1))")
 
         // Mouse wheel reporting
         await type("printf '\\e[?1000h\\e[?1006h'; cat -v\r")
@@ -260,11 +264,11 @@ final class SelfTest {
         let reported: @MainActor () -> Bool = { self.text(tab1).contains("[<64;") || self.text(tab1).contains("[<65;") }
         postScroll(over: tab1.view, in: notch.panel)
         if await until(1.5, reported) {
-            check("wheel is reported to mouse-aware programs (via InputRouter)", true)
+            check("wheel is reported to mouse-aware programs (through the window)", true)
         } else {
             log("  (scroll event did not reach the app through the window server; testing the session directly)")
             if let event = scrollEvent(over: tab1.view, in: notch.panel) {
-                _ = tab1.handleScrollWheel(event)
+                tab1.view.scrollWheel(with: event)
             }
             check("wheel is reported to mouse-aware programs (direct)", await until(2, reported), tail(tab1))
         }
@@ -357,6 +361,11 @@ final class SelfTest {
         check("pop-out terminal works", await until { self.hasLine(detached, "popped") }, tail(detached))
         await screenshot("08-popout")
 
+        model.perform(.toggleNotch)
+        _ = await until { notch.isOpen && notch.panel.isKeyWindow }
+        model.perform(.toggleNotch)
+        check("closing the notch gives the keyboard back to an open pop-out", await until { popout?.isKeyWindow == true && popout?.firstResponder === detached.view })
+
         await checkScreenSharing(of: popout, name: "a pop-out")
         popout?.performClose(nil)
         check("closing the pop-out window closes it", await until { popout?.isVisible == false })
@@ -406,7 +415,7 @@ final class SelfTest {
         check("closes on toggle", await until { !notch.isOpen })
         let shrank = await until(5) { notch.panel.frame.size == closedSize }
         log("  panel shrank \(String(format: "%.2f", Date().timeIntervalSince(closeStarted)))s after close")
-        check("closed panel shrinks back to the notch within 1s", shrank && Date().timeIntervalSince(closeStarted) < 1, "\(notch.panel.frame.size)")
+        check("closed panel shrinks back to the notch once it is still", shrank && Date().timeIntervalSince(closeStarted) < 2, "\(notch.panel.frame.size)")
         await screenshot("10-closed-again")
 
         // Click to open
@@ -453,7 +462,7 @@ final class SelfTest {
             $0.general.hasSeenWelcome = true
         }
         await sleep(1)
-        guard let notch = model.coordinator.controllers.values.first else { return }
+        guard let notch = model.coordinator.notchUnderPointer else { return }
         model.perform(.toggleNotch)
         _ = await until { notch.isOpen && notch.panel.isKeyWindow }
         let workspace = notch.workspace
@@ -573,7 +582,7 @@ final class SelfTest {
         await settle()
         report("launched, notch closed, no shells", previous: &last)
 
-        guard let notch = model.coordinator.controllers.values.first else { return }
+        guard let notch = model.coordinator.notchUnderPointer else { return }
         model.perform(.toggleNotch)
         _ = await until { notch.isOpen }
         let workspace = notch.workspace
@@ -657,6 +666,9 @@ final class SelfTest {
         await sleep(0.4)
         check("typing in the find bar finds text in the scrollback", await until { tab1.view.getSelection() == "findme-42" },
               "selection=\(tab1.view.getSelection() ?? "nil")")
+        tab1.view.selectNone()
+        await key(kVK_ANSI_G, .command)
+        check("⌘G finds the next match from the find field", await until { tab1.view.getSelection() == "findme-42" })
         await key(kVK_Escape, [])
         _ = await until { findField() == nil }
         tab1.view.selectNone()
@@ -673,6 +685,11 @@ final class SelfTest {
         check("renamed tab shows its new name", await until { tab1.displayTitle == "build" }, tab1.displayTitle)
         check("renaming returns focus to the terminal", await until { window.firstResponder === tab1.view })
         await screenshot("12-renamed")
+        postClick(at: tabPoint, in: window, count: 1)
+        postClick(at: tabPoint, in: window, count: 2)
+        _ = await until { window.firstResponder is NSTextView }
+        await key(kVK_Escape, [])
+        check("Esc cancels renaming and returns focus to the terminal", await until { window.firstResponder === tab1.view } && tab1.displayTitle == "build")
 
         // Paths are escaped when inserted
         await type("echo ")
@@ -689,8 +706,7 @@ final class SelfTest {
         let baseWidth = notch.geometry.closedSize(for: settings.settings.sizing).width
         check("finished command lights up the closed notch", await until(5) { workspace.activity == .finished && notch.activity == .finished })
         check("closed notch widens for the indicator", await until(2) { notch.size.width == baseWidth + NotchController.indicatorWidth * 2 }, "\(notch.size.width)")
-        await sleep(0.6)
-        check("panel fits the wider closed notch", notch.panel.frame.width == baseWidth + NotchController.indicatorWidth * 2, "\(notch.panel.frame.width)")
+        check("panel fits the wider closed notch", await until(3) { notch.panel.frame.width == baseWidth + NotchController.indicatorWidth * 2 }, "\(notch.panel.frame.width)")
         await screenshot("13-activity-finished")
         model.perform(.toggleNotch)
         check("opening the notch clears the activity", await until { notch.isOpen && workspace.activity == nil })
@@ -933,7 +949,7 @@ final class SelfTest {
             kVK_Delete: "\u{7f}", kVK_Return: "\r", kVK_ANSI_A: "a", kVK_ANSI_C: "c", kVK_ANSI_D: "d",
             kVK_ANSI_L: "l", kVK_ANSI_R: "r", kVK_ANSI_T: "t", kVK_ANSI_V: "v", kVK_ANSI_W: "w",
             kVK_ANSI_0: "0", kVK_ANSI_1: "1", kVK_ANSI_2: "2", kVK_ANSI_3: "3",
-            kVK_ANSI_K: "k", kVK_ANSI_F: "f", kVK_ANSI_P: "p", kVK_Escape: "\u{1b}", kVK_ANSI_Equal: "=", kVK_ANSI_Minus: "-", kVK_ANSI_LeftBracket: "[", kVK_ANSI_RightBracket: "]",
+            kVK_ANSI_K: "k", kVK_ANSI_F: "f", kVK_ANSI_G: "g", kVK_ANSI_P: "p", kVK_Escape: "\u{1b}", kVK_ANSI_Equal: "=", kVK_ANSI_Minus: "-", kVK_ANSI_LeftBracket: "[", kVK_ANSI_RightBracket: "]",
         ]
         return plain[keyCode] ?? ""
     }
@@ -951,7 +967,7 @@ final class SelfTest {
     }
 
     /// Delivers a wheel event through the window server so it arrives like a
-    /// real one and `InputRouter` hit-tests it.
+    /// real one and the window hit-tests it.
     private func postScroll(over view: NSView, in window: NSWindow) {
         scrollEvent(over: view, in: window)?.cgEvent?.postToPid(getpid())
     }

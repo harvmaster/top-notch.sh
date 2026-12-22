@@ -87,8 +87,6 @@ final class NotchCoordinator: ObservableObject {
             } else {
                 notchUnderPointer?.open()
             }
-        case .closeNotch:
-            notch?.close()
         case .newTab:
             notch?.workspace.newTab()
         case .closeTab:
@@ -128,8 +126,10 @@ final class NotchCoordinator: ObservableObject {
                 $0.sizing.openWidth = preset.width
                 $0.sizing.openHeight = preset.height
             }
-        case .resetTerminal:
+        case .resetInputModes:
             focusedSession?.resetInputModes()
+        case .resetTerminal:
+            focusedSession?.resetTerminal()
         case .adjustFontSize(let delta):
             settings.update {
                 $0.terminal.fontSize = ($0.terminal.fontSize + delta).clamped(to: TerminalSettings.fontSizeRange)
@@ -233,7 +233,8 @@ final class NotchCoordinator: ObservableObject {
         controllers.values.first { $0.isOpen && $0.isKey }
     }
 
-    private var notchUnderPointer: NotchController? {
+    /// The notch that the global shortcut opens.
+    var notchUnderPointer: NotchController? {
         let pointer = NSEvent.mouseLocation
         return controllers.values.first { NSMouseInRect(pointer, $0.geometry.frame, false) }
             ?? controllers.values.first { $0.geometry.frame.origin == .zero }
@@ -241,7 +242,7 @@ final class NotchCoordinator: ObservableObject {
     }
 
     private var focusedSession: TerminalSession? {
-        (NSApp.keyWindow?.firstResponder as? SessionTerminalView)?.session
+        NSApp.keyWindow?.focusedSession
     }
 }
 
@@ -261,12 +262,17 @@ extension NotchCoordinator: NotchControllerDelegate {
         defer { previousApp = nil }
 
         // Hand focus back to whatever was frontmost, unless the user has moved
-        // on to another app or has one of our own windows (settings, pop-outs)
-        // open. Checking visibility rather than key status avoids a race with
-        // a window that is still becoming key.
-        let hasOwnWindows = NSApp.windows.contains { $0.isVisible && !($0 is NSPanel) && $0.styleMask.contains(.titled) }
-        guard NSApp.isActive, !hasOwnWindows, let previousApp, !previousApp.isTerminated else { return }
-        previousApp.activate()
+        // on to another app.
+        guard NSApp.isActive else { return }
+        if let ownWindow = NSApp.orderedWindows.first(where: \.isAppWindow) {
+            // One of our own windows (settings, pop-outs) is open. The closed
+            // notch would keep the keyboard if nothing took it.
+            if NSApp.keyWindow?.isAppWindow != true {
+                ownWindow.makeKey()
+            }
+        } else if let previousApp, !previousApp.isTerminated {
+            previousApp.activate()
+        }
     }
 
     func notch(_ controller: NotchController, perform command: Command) {

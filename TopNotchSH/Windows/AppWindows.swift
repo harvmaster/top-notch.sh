@@ -25,7 +25,7 @@ enum ActivationPolicy {
     static func refresh() {
         // Run after the window that triggered this has finished opening or closing.
         DispatchQueue.main.async {
-            let hasWindows = NSApp.windows.contains { $0.isVisible && !($0 is NSPanel) && $0.styleMask.contains(.titled) }
+            let hasWindows = NSApp.windows.contains(where: \.isAppWindow)
             // Leaving the Dock deactivates the app, which would close an open
             // notch the user is still working in. Wait until it closes.
             let hasOpenNotch = NSApp.windows.contains { ($0 as? NotchPanel)?.isOpen == true }
@@ -33,6 +33,11 @@ enum ActivationPolicy {
             NSApp.setActivationPolicy(.accessory)
         }
     }
+}
+
+extension NSWindow {
+    /// A visible regular window, such as settings or a pop-out, as opposed to a notch.
+    var isAppWindow: Bool { isVisible && !(self is NSPanel) && styleMask.contains(.titled) }
 }
 
 // MARK: - Settings

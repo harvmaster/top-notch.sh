@@ -64,7 +64,8 @@ Everything else works like a normal terminal: it runs your usual shell (zsh by d
 | ⌘F | Find (⌘G / ⌘⇧G for next / previous) |
 | ⌘= / ⌘- / ⌘0 | Bigger / smaller / normal text |
 | ⌘⇧1 / 2 / 3 | Small / medium / large size |
-| ⌘R | Fix a terminal that's acting strangely (see below) |
+| ⌘R | Fix keys and mouse that are acting strangely (see below) |
+| ⌘⇧R | Reset the terminal fully and get a fresh prompt (see below) |
 | ⌘← / ⌘→ | Jump to the start / end of the line |
 | ⌥← / ⌥→ | Jump one word left / right |
 | ⌘⌫ | Delete the whole line |
@@ -99,7 +100,9 @@ Your tabs reopen in their folders after an update.
 Another app, or macOS itself, might be using it. Top NotchSH warns you in Settings → Hotkeys when it can tell. Pick a different shortcut there.
 
 **Moving the mouse prints strange characters, or the arrow keys or ⌃C stop working.**
-A program probably closed without tidying up, for example when an SSH connection drops. Press **⌘R** to put the terminal back to normal and get a fresh prompt. Your shell, its history and the text on screen are untouched.
+A program probably closed without tidying up, for example when an SSH connection drops. Press **⌘R** to put the keys and mouse back to normal. Everything on screen stays as it is.
+
+If that isn't enough, for example because the closed program's screen is still showing, press **⌘⇧R** for a full reset. It leaves that screen, puts the cursor and colours back to normal and gives you a fresh prompt. Your shell and its history are untouched, but anything on the closed program's screen is gone.
 
 **A command says it isn't allowed to control another app, or to use the camera or microphone.**
 macOS asks permission for Top NotchSH on behalf of the commands you run. Allow it in the prompt, or later in **System Settings → Privacy & Security**.
@@ -125,7 +128,7 @@ Bug reports, ideas and pull requests are welcome. Please open an issue first for
 
 ### Building from source
 
-You need Xcode 16 or newer and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+You need Xcode 16 or newer and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`). Xcode 26 and newer leave out the Metal compiler that SwiftTerm needs, so install it once with `xcodebuild -downloadComponent MetalToolchain`.
 
 ```bash
 git clone https://github.com/harvmaster/top-notch.sh.git
@@ -174,17 +177,28 @@ Built with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) and [Sparkle]
 
 ### Making a release (maintainers)
 
-1. Set `MARKETING_VERSION` in `project.yml`.
-2. Run `./scripts/release.sh`. It builds, signs, notarizes, and writes `dist/TopNotchSH-<version>.dmg` and `dist/appcast.xml`.
-3. Create a GitHub release tagged `v<version>` and attach both files. Installed copies find the update through the attached `appcast.xml`.
+GitHub Actions ([`ci.yml`](.github/workflows/ci.yml)) tests, builds, signs, notarizes and publishes the app:
 
-Keep `dist/appcast.xml` between releases, because each release adds to it. `./scripts/release.sh --help` lists the options.
+1. **Betas:** change `MARKETING_VERSION` in `project.yml` to the next version, say `0.1.3`, and get it onto `main`. That publishes `v0.1.3-beta.1` as a GitHub pre-release. Every later push to `main` publishes the next beta, until 0.1.3 is released.
+2. **Full release:** tag the commit with `git tag v0.1.3 && git push origin v0.1.3`. Don't create the tag on GitHub's Releases page: that publishes an empty release before the app is built.
 
-One-time setup on a new Mac:
+After a full release, pushes to `main` are only tested until `MARKETING_VERSION` changes again.
 
-- A **Developer ID Application** certificate: Xcode → Settings → Accounts → Manage Certificates → **+**.
-- Notarization login, saved in the Keychain: `xcrun notarytool store-credentials top-notchsh --apple-id <you> --team-id <TEAMID>`.
-- The **Sparkle update key**, which must be in the Keychain under the name `top-notchsh`. Back it up: without it, installed copies can never be updated again. To export it, run `generate_keys --account top-notchsh -x <file>`, and keep the file outside the repo. To import it on another Mac, run `generate_keys --account top-notchsh -f <file>`. The tool is in `build/release/derived/SourcePackages/artifacts/sparkle/Sparkle/bin/` after a release build.
+Installed copies find updates through the `appcast.xml` attached to the latest full release, so they are never offered a beta. Betas are downloaded by hand, and update themselves to the next full release.
+
+One-time setup: on GitHub, under **Settings → Environments**, create an environment named `release`, allow only the `main` branch and `v*` tags to use it, and add these secrets to it.
+
+| Secret | Where it comes from |
+| --- | --- |
+| `DEVELOPER_ID_CERTIFICATE` | Your **Developer ID Application** certificate. In Keychain Access → My Certificates, export it as a `.p12` with a password, then copy it with `base64 -i <file>.p12 \| pbcopy`. |
+| `DEVELOPER_ID_PASSWORD` | The password you gave that `.p12`. The certificate lasts a year; replace both secrets when you renew it. |
+| `NOTARY_APPLE_ID` | The Apple ID (email address) of your developer account. |
+| `NOTARY_PASSWORD` | An app-specific password for that Apple ID, from [account.apple.com](https://account.apple.com) → Sign-In and Security. Changing the Apple ID's own password revokes it. |
+| `SPARKLE_PRIVATE_KEY` | The Sparkle update key: the contents of the file written by `generate_keys --account top-notchsh -x <file>`. |
+
+Delete the exported files afterwards, but keep a backup of the **Sparkle update key** somewhere safe outside the repo: without it, installed copies can never be updated again.
+
+`./scripts/release.sh` does the same build on your own Mac, without publishing it. It takes the certificate and the Sparkle key (named `top-notchsh`) from your Keychain; `--help` explains the rest. After a build, `generate_keys` is in `build/release/derived/SourcePackages/artifacts/sparkle/Sparkle/bin/`, and `generate_keys --account top-notchsh -f <file>` imports the key on another Mac.
 
 ## To do
 

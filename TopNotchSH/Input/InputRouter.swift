@@ -2,11 +2,11 @@ import AppKit
 import Carbon.HIToolbox
 import Combine
 
-/// Turns keyboard and scroll events into `Command`s and terminal input.
+/// Turns keyboard events into `Command`s and terminal input.
 ///
 /// One local monitor serves every window and session:
 /// 1. Notch shortcuts (tabs, workspaces, presets, ⌘1–9) while an open notch is key.
-/// 2. Terminal shortcuts (reset, font size) while any terminal has focus.
+/// 2. Terminal shortcuts (find, reset, font size) while any terminal has focus.
 /// 3. macOS editing keys (⌘←, ⌘⌫, ⌘C…) translated for the focused terminal.
 @MainActor
 final class InputRouter {
@@ -38,8 +38,8 @@ final class InputRouter {
                 .sink { [weak self] in self?.setGlobalHotkeySuspended($0) }
         }
 
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [weak self] event in
-            let consumed = MainActor.assumeIsolated { self?.handle(event) ?? false }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let consumed = MainActor.assumeIsolated { self?.handleKey(event) ?? false }
             return consumed ? nil : event
         }
     }
@@ -74,14 +74,6 @@ final class InputRouter {
     // MARK: - Routing
 
     /// Returns `true` if the event was consumed.
-    private func handle(_ event: NSEvent) -> Bool {
-        switch event.type {
-        case .keyDown: handleKey(event)
-        case .scrollWheel: handleScroll(event)
-        default: false
-        }
-    }
-
     private func handleKey(_ event: NSEvent) -> Bool {
         guard let window = event.window ?? NSApp.keyWindow else { return false }
 
@@ -96,20 +88,14 @@ final class InputRouter {
             return NSApp.sendAction(action, to: nil, from: nil)
         }
 
-        guard let session = (window.firstResponder as? SessionTerminalView)?.session else { return false }
+        guard let session = window.focusedSession else { return false }
 
         if let action = action(in: .terminal, matching: event) {
             perform(Command(action))
             return true
         }
-        return session.handleKeyDown(event)
-    }
-
-    private func handleScroll(_ event: NSEvent) -> Bool {
-        guard let frameView = event.window?.contentView?.superview,
-              let hit = frameView.hitTest(event.locationInWindow) else { return false }
-        let terminalView = sequence(first: hit, next: \.superview).lazy.compactMap { $0 as? SessionTerminalView }.first
-        return terminalView?.session?.handleScrollWheel(event) ?? false
+        // The find bar keeps its own editing keys.
+        return window.firstResponder === session.view && session.handleKeyDown(event)
     }
 
     private func notchCommand(for event: NSEvent) -> Command? {

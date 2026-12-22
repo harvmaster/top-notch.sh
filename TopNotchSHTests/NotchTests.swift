@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import TopNotchSH
 
@@ -39,9 +40,62 @@ final class ScreenGeometryTests: XCTestCase {
         XCTAssertEqual(laptop.clampOpenSize(CGSize(width: 5000, height: 5000)), CGSize(width: 1472, height: 942))
     }
 
+    /// A big bounce must not cover the display next to it.
+    func testWindowFrameStaysOnItsScreen() {
+        let frame = laptop.windowFrame(contentSize: CGSize(width: 1700, height: 1100), margin: 24)
+        XCTAssertEqual(frame, laptop.frame)
+    }
+
     func testWindowFrameHangsFromTopCenter() {
         let frame = monitor.windowFrame(contentSize: CGSize(width: 600, height: 300), margin: 20)
         XCTAssertEqual(frame, CGRect(x: 1512 + 1280 - 320, y: 1440 - 320, width: 640, height: 320))
+    }
+}
+
+final class NotchMotionTests: XCTestCase {
+    private let closed = CGSize(width: 190, height: 38)
+    private let open = CGSize(width: 640, height: 350)
+
+    /// Plays the real spring and checks it stays within the room set aside for
+    /// it, without setting aside much more than it uses.
+    func testRoomMatchesTheRealSpring() {
+        for damping in [0.1, 0.3, 0.5, 0.7, 0.9, 1, 1.5] {
+            let motion = NotchMotion.spring(response: 0.42, damping: damping)
+            let spring = Spring(response: 0.42, dampingRatio: damping)
+            for (start, target) in [(closed, open), (open, closed)] {
+                let widths = (0...6000).map { step in
+                    start.width + (target.width - start.width) * spring.value(target: 1.0, initialVelocity: 0, time: Double(step) / 1000)
+                }
+                let room = motion.largestSize(from: start, to: target).width
+                XCTAssertGreaterThanOrEqual(room, widths.max()!, "damping \(damping)")
+                XCTAssertLessThan(room, widths.max()! + 2, "damping \(damping)")
+            }
+        }
+    }
+
+    /// The window shrinks to fit after the settling time, so the notch must be
+    /// still by then, even if it was moving the wrong way at the start.
+    func testStillAfterSettlingTime() {
+        let distance = 640.0, response = 0.42
+        for damping in [0.1, 0.3, 0.5, 0.7, 0.9, 1, 1.5] {
+            let settled = NotchMotion.spring(response: response, damping: damping).settlingTime(distance)
+            let spring = Spring(response: response, dampingRatio: damping)
+            for velocity in [0, -distance * 2 * .pi / response] {
+                let error = (0...3000).map { step in
+                    abs(distance - spring.value(target: distance, initialVelocity: velocity, time: settled + Double(step) / 1000))
+                }.max()!
+                XCTAssertLessThan(error, 0.5, "damping \(damping), velocity \(velocity)")
+            }
+        }
+        XCTAssertLessThan(NotchMotion.spring(response: response, damping: 0.8).settlingTime(distance), 1.2, "no longer than needed")
+        XCTAssertEqual(NotchMotion.ease(duration: 0.3).settlingTime(distance), 0.3)
+    }
+
+    func testOnlyUnderdampedSpringsBounce() {
+        XCTAssertEqual(NotchMotion.ease(duration: 0.3).overshoot, 0)
+        XCTAssertEqual(NotchMotion.spring(response: 0.4, damping: 1).overshoot, 0)
+        XCTAssertGreaterThan(NotchMotion.spring(response: 0.4, damping: 0.8).overshoot, 0)
+        XCTAssertLessThan(NotchMotion.spring(response: 0.4, damping: 0).overshoot, 1, "a hand-edited 0 still settles")
     }
 }
 
@@ -105,6 +159,29 @@ final class WorkspaceTests: XCTestCase {
         workspace.closeActiveTab()
         XCTAssertEqual(workspace.tabs.count, 1)
         XCTAssertNotEqual(workspace.activeTabID, original)
+    }
+
+    /// `exec ssh server` ends the shell when the server is unreachable. That
+    /// must not reopen and rerun it forever.
+    func testAStartupCommandThatEndsTheShellIsNotRepeated() {
+        let workspace = Workspace(name: "Servers", startupCommand: "exec false", makeSession: factory)
+        workspace.ensureTab()
+        workspace.activeTab?.onExit?()
+        XCTAssertEqual(launches.map(\.command), ["exec false", nil], "replaced by a plain shell")
+
+        workspace.activeTab?.onExit?()
+        XCTAssertEqual(launches.count, 2, "a shell that can't stay open is not replaced")
+        XCTAssertTrue(workspace.tabs.isEmpty)
+
+        workspace.ensureTab()
+        XCTAssertEqual(launches.last?.command, "exec false", "opening the notch tries again")
+    }
+
+    func testClosingTheLastTabYourselfStillRunsTheStartupCommand() {
+        let workspace = Workspace(name: "Servers", startupCommand: "ssh box", makeSession: factory)
+        workspace.ensureTab()
+        workspace.closeActiveTab()
+        XCTAssertEqual(launches.map(\.command), ["ssh box", "ssh box"])
     }
 
     func testTabNavigationWraps() {

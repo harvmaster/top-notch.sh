@@ -13,14 +13,19 @@ struct NotchView: View {
         ZStack(alignment: .top) {
             if isOpen {
                 OpenNotchView(controller: controller, workspace: controller.workspace)
-                    .frame(width: controller.openLayoutSize.width, height: controller.openLayoutSize.height)
+                    // Laid out at its final size while the notch opens over
+                    // it, and stretched when the notch bounces beyond that.
+                    .frame(
+                        minWidth: controller.openLayoutSize.width, maxWidth: .infinity,
+                        minHeight: controller.openLayoutSize.height, maxHeight: .infinity
+                    )
                     .transition(.opacity.animation(.easeOut(duration: 0.2)))
             } else {
                 ClosedNotchView(controller: controller, workspace: controller.workspace)
                     .transition(.opacity.animation(.easeIn(duration: 0.12)))
             }
         }
-        .frame(width: controller.size.width, height: controller.size.height, alignment: .top)
+        .modifier(NotchFrame(size: controller.size, minimum: controller.smallestSize))
         .background {
             // Closed, the notch must stay solid black to blend with the hardware.
             if isOpen {
@@ -45,6 +50,26 @@ struct NotchView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
+    }
+}
+
+/// Frames the notch at its animated size, but never smaller than its closed
+/// size. A bouncy close would otherwise swing past that, even below zero.
+private struct NotchFrame: ViewModifier, Animatable {
+    var size: CGSize
+    let minimum: CGSize
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(size.width, size.height) }
+        set { size = CGSize(width: newValue.first, height: newValue.second) }
+    }
+
+    func body(content: Content) -> some View {
+        content.frame(
+            width: max(size.width, minimum.width),
+            height: max(size.height, minimum.height),
+            alignment: .top
+        )
     }
 }
 
