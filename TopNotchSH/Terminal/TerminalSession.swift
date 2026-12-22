@@ -32,6 +32,15 @@ final class SessionTerminalView: TerminalView {
     }
 }
 
+extension NSWindow {
+    /// The terminal being used in this window, whether its text or its find
+    /// bar has the keyboard.
+    var focusedSession: TerminalSession? {
+        sequence(first: firstResponder as? NSView, next: { $0?.superview })
+            .lazy.compactMap { ($0 as? SessionTerminalView)?.session }.first
+    }
+}
+
 /// Why a tab wants attention. Ordered by importance.
 enum SessionActivity: Int, Comparable {
     case output

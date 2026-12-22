@@ -177,6 +177,25 @@ final class TerminalSessionTests: XCTestCase {
         XCTAssertEqual(Int(size.ws_row), terminal.rows)
     }
 
+    /// ⌘G and ⌘R must reach the terminal while you type in its find bar.
+    func testFindBarBelongsToItsTerminal() throws {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 320), styleMask: .titled, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let content = try XCTUnwrap(window.contentView)
+        content.addSubview(session.view)
+        window.makeFirstResponder(session.view)
+        XCTAssertTrue(window.focusedSession === session)
+
+        session.find(.show)
+        XCTAssertTrue(window.firstResponder is NSText, "the find field has the keyboard")
+        XCTAssertTrue(window.focusedSession === session)
+
+        let other = NSTextField(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
+        content.addSubview(other)
+        window.makeFirstResponder(other)
+        XCTAssertNil(window.focusedSession)
+    }
+
     func testClipboardContent() {
         XCTAssertEqual(TerminalSession.clipboardText(Data("héllo".utf8)), "héllo")
         XCTAssertNil(TerminalSession.clipboardText(Data([0xFF, 0xFE])), "not text")

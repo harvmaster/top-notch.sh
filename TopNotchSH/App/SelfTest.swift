@@ -361,6 +361,11 @@ final class SelfTest {
         check("pop-out terminal works", await until { self.hasLine(detached, "popped") }, tail(detached))
         await screenshot("08-popout")
 
+        model.perform(.toggleNotch)
+        _ = await until { notch.isOpen && notch.panel.isKeyWindow }
+        model.perform(.toggleNotch)
+        check("closing the notch gives the keyboard back to an open pop-out", await until { popout?.isKeyWindow == true && popout?.firstResponder === detached.view })
+
         await checkScreenSharing(of: popout, name: "a pop-out")
         popout?.performClose(nil)
         check("closing the pop-out window closes it", await until { popout?.isVisible == false })
@@ -661,6 +666,9 @@ final class SelfTest {
         await sleep(0.4)
         check("typing in the find bar finds text in the scrollback", await until { tab1.view.getSelection() == "findme-42" },
               "selection=\(tab1.view.getSelection() ?? "nil")")
+        tab1.view.selectNone()
+        await key(kVK_ANSI_G, .command)
+        check("⌘G finds the next match from the find field", await until { tab1.view.getSelection() == "findme-42" })
         await key(kVK_Escape, [])
         _ = await until { findField() == nil }
         tab1.view.selectNone()
@@ -677,6 +685,11 @@ final class SelfTest {
         check("renamed tab shows its new name", await until { tab1.displayTitle == "build" }, tab1.displayTitle)
         check("renaming returns focus to the terminal", await until { window.firstResponder === tab1.view })
         await screenshot("12-renamed")
+        postClick(at: tabPoint, in: window, count: 1)
+        postClick(at: tabPoint, in: window, count: 2)
+        _ = await until { window.firstResponder is NSTextView }
+        await key(kVK_Escape, [])
+        check("Esc cancels renaming and returns focus to the terminal", await until { window.firstResponder === tab1.view } && tab1.displayTitle == "build")
 
         // Paths are escaped when inserted
         await type("echo ")
@@ -936,7 +949,7 @@ final class SelfTest {
             kVK_Delete: "\u{7f}", kVK_Return: "\r", kVK_ANSI_A: "a", kVK_ANSI_C: "c", kVK_ANSI_D: "d",
             kVK_ANSI_L: "l", kVK_ANSI_R: "r", kVK_ANSI_T: "t", kVK_ANSI_V: "v", kVK_ANSI_W: "w",
             kVK_ANSI_0: "0", kVK_ANSI_1: "1", kVK_ANSI_2: "2", kVK_ANSI_3: "3",
-            kVK_ANSI_K: "k", kVK_ANSI_F: "f", kVK_ANSI_P: "p", kVK_Escape: "\u{1b}", kVK_ANSI_Equal: "=", kVK_ANSI_Minus: "-", kVK_ANSI_LeftBracket: "[", kVK_ANSI_RightBracket: "]",
+            kVK_ANSI_K: "k", kVK_ANSI_F: "f", kVK_ANSI_G: "g", kVK_ANSI_P: "p", kVK_Escape: "\u{1b}", kVK_ANSI_Equal: "=", kVK_ANSI_Minus: "-", kVK_ANSI_LeftBracket: "[", kVK_ANSI_RightBracket: "]",
         ]
         return plain[keyCode] ?? ""
     }

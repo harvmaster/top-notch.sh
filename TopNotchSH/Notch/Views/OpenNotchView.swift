@@ -144,7 +144,11 @@ private struct WorkspaceMenu: View {
                 }
                 .onAppear { isRenaming = true }
         } else {
-            menu
+            // As wide as its name, unless that would run under the camera.
+            ViewThatFits(in: .horizontal) {
+                menu.fixedSize()
+                menu
+            }
         }
     }
 
@@ -194,7 +198,6 @@ private struct WorkspaceMenu: View {
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .fixedSize()
         .help("Workspace")
     }
 

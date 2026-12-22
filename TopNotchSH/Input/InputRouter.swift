@@ -6,7 +6,7 @@ import Combine
 ///
 /// One local monitor serves every window and session:
 /// 1. Notch shortcuts (tabs, workspaces, presets, ⌘1–9) while an open notch is key.
-/// 2. Terminal shortcuts (reset, font size) while any terminal has focus.
+/// 2. Terminal shortcuts (find, reset, font size) while any terminal has focus.
 /// 3. macOS editing keys (⌘←, ⌘⌫, ⌘C…) translated for the focused terminal.
 @MainActor
 final class InputRouter {
@@ -88,13 +88,14 @@ final class InputRouter {
             return NSApp.sendAction(action, to: nil, from: nil)
         }
 
-        guard let session = (window.firstResponder as? SessionTerminalView)?.session else { return false }
+        guard let session = window.focusedSession else { return false }
 
         if let action = action(in: .terminal, matching: event) {
             perform(Command(action))
             return true
         }
-        return session.handleKeyDown(event)
+        // The find bar keeps its own editing keys.
+        return window.firstResponder === session.view && session.handleKeyDown(event)
     }
 
     private func notchCommand(for event: NSEvent) -> Command? {

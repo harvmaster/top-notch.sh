@@ -243,7 +243,7 @@ final class NotchCoordinator: ObservableObject {
     }
 
     private var focusedSession: TerminalSession? {
-        (NSApp.keyWindow?.firstResponder as? SessionTerminalView)?.session
+        NSApp.keyWindow?.focusedSession
     }
 }
 
@@ -263,12 +263,17 @@ extension NotchCoordinator: NotchControllerDelegate {
         defer { previousApp = nil }
 
         // Hand focus back to whatever was frontmost, unless the user has moved
-        // on to another app or has one of our own windows (settings, pop-outs)
-        // open. Checking visibility rather than key status avoids a race with
-        // a window that is still becoming key.
-        let hasOwnWindows = NSApp.windows.contains { $0.isVisible && !($0 is NSPanel) && $0.styleMask.contains(.titled) }
-        guard NSApp.isActive, !hasOwnWindows, let previousApp, !previousApp.isTerminated else { return }
-        previousApp.activate()
+        // on to another app.
+        guard NSApp.isActive else { return }
+        if let ownWindow = NSApp.orderedWindows.first(where: \.isAppWindow) {
+            // One of our own windows (settings, pop-outs) is open. The closed
+            // notch would keep the keyboard if nothing took it.
+            if NSApp.keyWindow?.isAppWindow != true {
+                ownWindow.makeKey()
+            }
+        } else if let previousApp, !previousApp.isTerminated {
+            previousApp.activate()
+        }
     }
 
     func notch(_ controller: NotchController, perform command: Command) {
