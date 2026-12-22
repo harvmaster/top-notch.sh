@@ -15,8 +15,8 @@
 #
 # Notarization uses the keychain profile "top-notchsh". Create it once with:
 #   xcrun notarytool store-credentials top-notchsh --apple-id you@example.com --team-id TEAMID
-# or an App Store Connect API key, which is what CI does:
-#   NOTARY_KEY=<path to .p8> NOTARY_KEY_ID=<id> NOTARY_ISSUER_ID=<id>
+# or give an app-specific password (from account.apple.com), which is what CI does:
+#   NOTARY_APPLE_ID=<Apple ID> NOTARY_PASSWORD=<app-specific password>
 #
 # Sparkle updates are signed with the keychain key "top-notchsh" (created with
 # Sparkle's generate_keys --account top-notchsh), or with the key in
@@ -78,10 +78,12 @@ esac
 # Notarize by default with a Developer ID. An explicitly given login must
 # work; the default one is skipped with a warning if it hasn't been set up.
 NOTARY_LOGIN=(--keychain-profile "${NOTARY_PROFILE:-top-notchsh}")
-if [[ -n "${NOTARY_KEY:-}" ]]; then
-  NOTARY_LOGIN=(--key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
+if [[ -n "${NOTARY_PASSWORD:-}" ]]; then
+  # The identity ends with its team: "Developer ID Application: Name (TEAMID)".
+  TEAM_ID="${IDENTITY##*(}"
+  NOTARY_LOGIN=(--apple-id "$NOTARY_APPLE_ID" --password "$NOTARY_PASSWORD" --team-id "${TEAM_ID%)}")
 fi
-NOTARY_REQUIRED="${NOTARY_KEY:-}${NOTARY_PROFILE:-}"
+NOTARY_REQUIRED="${NOTARY_PASSWORD:-}${NOTARY_PROFILE:-}"
 if [[ $NOTARIZE -eq 1 && $DISTRIBUTABLE -eq 0 ]]; then
   [[ -n "$NOTARY_REQUIRED" ]] && die "Notarization needs a \"Developer ID Application\" certificate; found only: $IDENTITY"
   NOTARIZE=0

@@ -184,9 +184,9 @@ One-time setup: on GitHub, under **Settings → Environments**, create an enviro
 | Secret | Where it comes from |
 | --- | --- |
 | `DEVELOPER_ID_CERTIFICATE` | Your **Developer ID Application** certificate. In Keychain Access → My Certificates, export it as a `.p12` with a password, then copy it with `base64 -i <file>.p12 \| pbcopy`. |
-| `DEVELOPER_ID_PASSWORD` | The password you gave that `.p12`. |
-| `NOTARY_KEY` | A team key with the Developer role, from App Store Connect → Users and Access → Integrations. Paste the contents of the `.p8` file, which can only be downloaded once. |
-| `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID` | Shown on the same page. |
+| `DEVELOPER_ID_PASSWORD` | The password you gave that `.p12`. The certificate lasts a year; replace both secrets when you renew it. |
+| `NOTARY_APPLE_ID` | The Apple ID (email address) of your developer account. |
+| `NOTARY_PASSWORD` | An app-specific password for that Apple ID, from [account.apple.com](https://account.apple.com) → Sign-In and Security. Changing the Apple ID's own password revokes it. |
 | `SPARKLE_PRIVATE_KEY` | The Sparkle update key: the contents of the file written by `generate_keys --account top-notchsh -x <file>`. |
 
 Delete the exported files afterwards, but keep a backup of the **Sparkle update key** somewhere safe outside the repo: without it, installed copies can never be updated again.
