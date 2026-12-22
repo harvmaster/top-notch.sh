@@ -9,6 +9,12 @@ import SwiftTerm
 final class SessionTerminalView: TerminalView {
     weak var session: TerminalSession?
 
+    /// The terminal answering a program by itself, such as reporting the
+    /// cursor position. Kept apart from typing, which goes to the delegate.
+    override func send(source: Terminal, data: ArraySlice<UInt8>) {
+        session?.reply(data)
+    }
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         Self.fileURLs(in: sender).isEmpty ? [] : .copy
     }
@@ -69,10 +75,9 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable {
     private var process: LocalProcess?
     private var appliedSettings: TerminalSettings?
     private var appliedBackgroundOpacity: Double?
-    private var scrollFollow = ScrollFollow()
-    private var isRestoringScroll = false
     private var commandStartedAt: Date?
     private var lastForegroundCheck = Date.distantPast
+    private var isForegroundCheckScheduled = false
     private var subscriptions = Set<AnyCancellable>()
 
     init(settings: SettingsStore, directory: String?) {
@@ -87,7 +92,6 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable {
         view.session = self
         view.terminalDelegate = self
         view.registerForDraggedTypes([.fileURL])
-        installClipboardHandler()
         updateScrollerVisibility(animated: false)
         settings.publisher(\.terminal)
             .sink { [weak self] in self?.apply($0) }
@@ -191,10 +195,14 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable {
     }
 
     /// Detects commands finishing by watching the terminal's foreground
-    /// process group return to the shell. Throttled; called on I/O.
+    /// process group return to the shell. Called on I/O and throttled, but
+    /// the last I/O is always followed by a check: it may be the prompt.
     private func checkForegroundProcess(force: Bool = false) {
         let now = Date()
-        guard force || now.timeIntervalSince(lastForegroundCheck) > 0.25 else { return }
+        guard force || now.timeIntervalSince(lastForegroundCheck) > 0.25 else {
+            scheduleForegroundCheck()
+            return
+        }
         lastForegroundCheck = now
         guard let process, process.childfd >= 0, process.shellPid > 0 else { return }
 
@@ -210,6 +218,15 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable {
             if activitySettings.finishedCommands, now.timeIntervalSince(started) >= activitySettings.minimumCommandSeconds {
                 noteActivity(.finished)
             }
+        }
+    }
+
+    private func scheduleForegroundCheck() {
+        guard !isForegroundCheckScheduled else { return }
+        isForegroundCheckScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            self?.isForegroundCheckScheduled = false
+            self?.checkForegroundProcess(force: true)
         }
     }
 
@@ -243,9 +260,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable {
             view.feed(text: "\r\n")
         }
         view.selectNone()
-        scrollFollow.reset()
         view.scroll(toPosition: 1)
-        updateScrollerVisibility()
 
         if let process, process.shellPid > 0, !isRunningCommand {
             kill(process.shellPid, SIGINT)
@@ -256,7 +271,8 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable {
     /// live bottom it fades away instead of sitting beside the text.
     private func updateScrollerVisibility(animated: Bool = true) {
         guard let scroller = view.subviews.lazy.compactMap({ $0 as? NSScroller }).first else { return }
-        let alpha: CGFloat = scrollFollow.followsOutput ? 0 : 1
+        let isReadingScrollback = view.canScroll && view.scrollPosition < 1
+        let alpha: CGFloat = isReadingScrollback ? 1 : 0
         guard scroller.alphaValue != alpha else { return }
         guard animated else {
             scroller.alphaValue = alpha
@@ -301,46 +317,6 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable {
         return true
     }
 
-    /// Forwards wheel events to programs that requested mouse reporting, and
-    /// turns the wheel into arrow keys on the alternate screen (less, man, …).
-    /// Returns `true` if the event was consumed.
-    func handleScrollWheel(_ event: NSEvent) -> Bool {
-        let terminal = view.getTerminal()
-        guard event.deltaY != 0 else { return false }
-
-        let ticks = MouseWheel.ticks(for: event.deltaY)
-        let scrollingUp = event.deltaY > 0
-
-        if view.allowMouseReporting, terminal.mouseMode != .off {
-            let point = view.convert(event.locationInWindow, from: nil)
-            let dims = terminal.getDims()
-            let cell = MouseWheel.cell(at: point, in: view.bounds, cols: dims.cols, rows: dims.rows)
-            let flags = terminal.encodeButton(
-                button: scrollingUp ? 4 : 5,
-                release: false,
-                shift: event.modifierFlags.contains(.shift),
-                meta: event.modifierFlags.contains(.option),
-                control: event.modifierFlags.contains(.control)
-            )
-            for _ in 0..<ticks {
-                terminal.sendEvent(buttonFlags: flags, x: cell.column, y: cell.row, pixelX: cell.pixelX, pixelY: cell.pixelY)
-            }
-            return true
-        }
-
-        if terminal.isCurrentBufferAlternate {
-            let arrow = scrollingUp
-                ? (terminal.applicationCursor ? EscapeSequences.moveUpApp : EscapeSequences.moveUpNormal)
-                : (terminal.applicationCursor ? EscapeSequences.moveDownApp : EscapeSequences.moveDownNormal)
-            for _ in 0..<ticks {
-                view.send(data: arrow[...])
-            }
-            return true
-        }
-
-        return false
-    }
-
     // MARK: - Settings
 
     private func apply(_ settings: TerminalSettings) {
@@ -380,20 +356,6 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable {
 
     // MARK: - Helpers
 
-    private func installClipboardHandler() {
-        // OSC 52: lets programs (tmux, nvim over SSH) set the clipboard.
-        let maxPayload = 1_048_576
-        view.getTerminal().registerOscHandler(code: 52) { data in
-            guard data.count >= 2,
-                  data[data.startIndex + 1] == UInt8(ascii: ";"),
-                  let content = Data(base64Encoded: Data(data.dropFirst(2))),
-                  content.count <= maxPayload,
-                  let text = String(data: content, encoding: .utf8) else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-        }
-    }
-
     private static func existingDirectory(_ path: String) -> String? {
         let expanded = (path as NSString).expandingTildeInPath
         var isDirectory: ObjCBool = false
@@ -428,20 +390,17 @@ extension TerminalSession: LocalProcessDelegate {
             if settings.settings.activity.output {
                 noteActivity(.output)
             }
-            guard let anchor = scrollFollow.restorePosition(canScroll: view.canScroll) else {
-                view.feed(byteArray: slice)
-                return
-            }
-            // The user is reading scrollback: keep their viewport still.
-            isRestoringScroll = true
             view.feed(byteArray: slice)
-            view.scroll(toPosition: anchor)
-            isRestoringScroll = false
         }
     }
 
+    /// The size the shell starts with. Tabs opened in the background are only
+    /// resized once shown, so this must match the terminal from the start.
     nonisolated func getWindowSize() -> winsize {
-        winsize(ws_row: 24, ws_col: 80, ws_xpixel: 0, ws_ypixel: 0)
+        MainActor.assumeIsolated {
+            let (cols, rows) = view.getTerminal().getDims()
+            return winsize(ws_row: UInt16(rows), ws_col: UInt16(cols), ws_xpixel: 0, ws_ypixel: 0)
+        }
     }
 }
 
@@ -451,10 +410,6 @@ extension TerminalSession: TerminalViewDelegate {
     nonisolated func send(source: TerminalView, data: ArraySlice<UInt8>) {
         MainActor.assumeIsolated {
             lastInputAt = Date()
-            if scrollFollow.userDidType() {
-                view.scroll(toPosition: 1)
-                updateScrollerVisibility()
-            }
             process?.send(data: data)
             if data.contains(0x0D) {
                 // A command may have just started; look once the shell has forked.
@@ -463,6 +418,12 @@ extension TerminalSession: TerminalViewDelegate {
                 }
             }
         }
+    }
+
+    /// Sends the terminal's own answer to a program. It isn't typing, so it
+    /// doesn't scroll to the prompt or count as the user being busy.
+    fileprivate func reply(_ data: ArraySlice<UInt8>) {
+        process?.send(data: data)
     }
 
     nonisolated func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
@@ -481,11 +442,7 @@ extension TerminalSession: TerminalViewDelegate {
     }
 
     nonisolated func scrolled(source: TerminalView, position: Double) {
-        MainActor.assumeIsolated {
-            guard !isRestoringScroll else { return }
-            scrollFollow.didScroll(to: position, canScroll: view.canScroll)
-            updateScrollerVisibility()
-        }
+        MainActor.assumeIsolated { updateScrollerVisibility() }
     }
 
     /// Links come from whatever a program prints, including remote hosts over
@@ -501,12 +458,22 @@ extension TerminalSession: TerminalViewDelegate {
         DispatchQueue.main.async { NSWorkspace.shared.open(url) }
     }
 
+    /// OSC 52: lets programs (tmux, nvim over SSH) set the clipboard.
     nonisolated func clipboardCopy(source: TerminalView, content: Data) {
+        guard let text = Self.clipboardText(content) else { return }
         DispatchQueue.main.async {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setData(content, forType: .string)
+            NSPasteboard.general.setString(text, forType: .string)
         }
     }
+
+    nonisolated static func clipboardText(_ content: Data) -> String? {
+        guard !content.isEmpty, content.count <= 1_048_576 else { return nil }
+        return String(data: content, encoding: .utf8)
+    }
+
+    /// Programs, including remote ones, may not read the clipboard.
+    nonisolated func clipboardRead(source: TerminalView) -> Data? { nil }
 
     nonisolated func bell(source: TerminalView) {
         DispatchQueue.main.async { [weak self] in

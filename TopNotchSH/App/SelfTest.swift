@@ -264,11 +264,11 @@ final class SelfTest {
         let reported: @MainActor () -> Bool = { self.text(tab1).contains("[<64;") || self.text(tab1).contains("[<65;") }
         postScroll(over: tab1.view, in: notch.panel)
         if await until(1.5, reported) {
-            check("wheel is reported to mouse-aware programs (via InputRouter)", true)
+            check("wheel is reported to mouse-aware programs (through the window)", true)
         } else {
             log("  (scroll event did not reach the app through the window server; testing the session directly)")
             if let event = scrollEvent(over: tab1.view, in: notch.panel) {
-                _ = tab1.handleScrollWheel(event)
+                tab1.view.scrollWheel(with: event)
             }
             check("wheel is reported to mouse-aware programs (direct)", await until(2, reported), tail(tab1))
         }
@@ -954,7 +954,7 @@ final class SelfTest {
     }
 
     /// Delivers a wheel event through the window server so it arrives like a
-    /// real one and `InputRouter` hit-tests it.
+    /// real one and the window hit-tests it.
     private func postScroll(over view: NSView, in window: NSWindow) {
         scrollEvent(over: view, in: window)?.cgEvent?.postToPid(getpid())
     }

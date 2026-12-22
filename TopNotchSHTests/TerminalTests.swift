@@ -121,46 +121,85 @@ private final class HeadlessDelegate: TerminalDelegate {
     func send(source: Terminal, data: ArraySlice<UInt8>) {}
 }
 
-final class ScrollFollowTests: XCTestCase {
-    func testFollowsOutputAtBottom() {
-        var follow = ScrollFollow()
-        follow.didScroll(to: 1, canScroll: true)
-        XCTAssertNil(follow.restorePosition(canScroll: true))
+/// Sessions without a shell, fed as if one were printing.
+@MainActor
+final class TerminalSessionTests: XCTestCase {
+    private var session: TerminalSession!
+    private var terminal: Terminal { session.view.getTerminal() }
+
+    override func setUp() async throws {
+        session = TerminalSession(settings: SettingsStore(file: temporaryConfig().settings), directory: nil)
     }
 
-    func testHoldsPositionWhileReadingScrollback() {
-        var follow = ScrollFollow()
-        follow.didScroll(to: 0.4, canScroll: true)
-        XCTAssertEqual(follow.restorePosition(canScroll: true), 0.4)
-        XCTAssertNil(follow.restorePosition(canScroll: false))
+    private func print(_ text: String) {
+        session.dataReceived(slice: Array(text.utf8)[...])
     }
 
-    func testTypingSnapsBack() {
-        var follow = ScrollFollow()
-        follow.didScroll(to: 0.2, canScroll: true)
-        XCTAssertTrue(follow.userDidType())
-        XCTAssertFalse(follow.userDidType())
-        XCTAssertNil(follow.restorePosition(canScroll: true))
+    private func printLines(_ range: ClosedRange<Int>) {
+        print(range.map { "line \($0)\r\n" }.joined())
+    }
+
+    private var topLine: String? {
+        terminal.getScrollInvariantLine(row: terminal.buffer.yDisp)?.translateToString(trimRight: true)
+    }
+
+    func testReadingScrollbackHoldsStillDuringOutput() {
+        printLines(1...1000)
+        session.view.scroll(toPosition: 0.5)
+        let reading = topLine
+        printLines(1001...2000)
+        XCTAssertEqual(topLine, reading)
+        XCTAssertTrue(session.isScrollerVisible)
+    }
+
+    func testTypingReturnsToThePrompt() {
+        printLines(1...1000)
+        session.view.scroll(toPosition: 0.5)
+        session.view.send(txt: "l")
+        XCTAssertEqual(session.view.scrollPosition, 1)
+        XCTAssertGreaterThan(session.lastInputAt, .distantPast)
+    }
+
+    /// Programs ask the terminal questions all the time; the answers are not typing.
+    func testAnsweringAProgramIsNotTyping() {
+        printLines(1...1000)
+        session.view.scroll(toPosition: 0.5)
+        let reading = topLine
+        print("\u{1b}[6n\u{1b}[c")
+        printLines(1001...1010)
+        XCTAssertEqual(topLine, reading)
+        XCTAssertEqual(session.lastInputAt, .distantPast)
+    }
+
+    func testShellStartsWithTheTerminalsSize() {
+        let size = session.getWindowSize()
+        XCTAssertEqual(Int(size.ws_col), terminal.cols)
+        XCTAssertEqual(Int(size.ws_row), terminal.rows)
+    }
+
+    func testClipboardContent() {
+        XCTAssertEqual(TerminalSession.clipboardText(Data("héllo".utf8)), "héllo")
+        XCTAssertNil(TerminalSession.clipboardText(Data([0xFF, 0xFE])), "not text")
+        XCTAssertNil(TerminalSession.clipboardText(Data()), "a program can't empty the clipboard")
+        XCTAssertNil(TerminalSession.clipboardText(Data(count: 1_048_577)), "too large")
+        XCTAssertNil(session.clipboardRead(source: session.view), "programs can't read the clipboard")
     }
 }
 
-final class MouseWheelTests: XCTestCase {
-    func testTicks() {
-        XCTAssertEqual(MouseWheel.ticks(for: 0.5), 1)
-        XCTAssertEqual(MouseWheel.ticks(for: -3), 3)
-        XCTAssertEqual(MouseWheel.ticks(for: 7), 10)
-        XCTAssertEqual(MouseWheel.ticks(for: 12), 20)
+final class ClipboardSequenceTests: XCTestCase {
+    private final class Clipboard: TerminalDelegate {
+        var copied: [String] = []
+        func send(source: Terminal, data: ArraySlice<UInt8>) {}
+        func clipboardCopy(source: Terminal, content: Data) { copied.append(String(decoding: content, as: UTF8.self)) }
     }
 
-    func testCellUsesTopLeftOrigin() {
-        let bounds = CGRect(x: 0, y: 0, width: 800, height: 400)
-        let topLeft = MouseWheel.cell(at: CGPoint(x: 1, y: 399), in: bounds, cols: 80, rows: 20)
-        XCTAssertEqual(topLeft.column, 0)
-        XCTAssertEqual(topLeft.row, 0)
-
-        let bottomRight = MouseWheel.cell(at: CGPoint(x: 900, y: -10), in: bounds, cols: 80, rows: 20)
-        XCTAssertEqual(bottomRight.column, 79)
-        XCTAssertEqual(bottomRight.row, 19)
+    /// tmux leaves the selection empty; nvim and others name it "c".
+    func testProgramsCanCopy() {
+        let clipboard = Clipboard()
+        let terminal = Terminal(delegate: clipboard, options: TerminalOptions(cols: 40, rows: 10))
+        terminal.feed(text: "\u{1b}]52;;aGVsbG8=\u{07}")
+        terminal.feed(text: "\u{1b}]52;c;d29ybGQ=\u{1b}\\")
+        XCTAssertEqual(clipboard.copied, ["hello", "world"])
     }
 }
 
