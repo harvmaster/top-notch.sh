@@ -18,6 +18,8 @@ final class Workspace: ObservableObject, Identifiable {
     typealias SessionFactory = @MainActor (_ directory: String?, _ command: String?) -> TerminalSession
 
     private static let closedTabLimit = 10
+    /// A shell that ends sooner than this after opening probably can't stay open.
+    private static let earlyExit: TimeInterval = 3
 
     let id: WorkspaceID
     @Published fileprivate(set) var name: String
@@ -38,6 +40,7 @@ final class Workspace: ObservableObject, Identifiable {
     private var pendingTabs: [TabRecord]
     private var pendingActiveIndex: Int?
     private var closedTabs: [TabRecord] = []
+    private var consecutiveEarlyExits = 0
     private var tabSubscriptions = Set<AnyCancellable>()
 
     init(
@@ -173,11 +176,16 @@ final class Workspace: ObservableObject, Identifiable {
     // MARK: - Private
 
     private func open(_ record: TabRecord) {
-        let session = makeSession(record.directory, startupCommand)
+        open(record, running: startupCommand)
+    }
+
+    private func open(_ record: TabRecord, running command: String?) {
+        let session = makeSession(record.directory, command)
         session.customName = record.name
+        let openedAt = Date()
         session.onExit = { [weak self, weak session] in
             guard let self, let session else { return }
-            self.remove(session.id)
+            self.shellExited(session.id, after: Date().timeIntervalSince(openedAt))
         }
         tabs.append(session)
         activeTabID = session.id
@@ -192,16 +200,36 @@ final class Workspace: ObservableObject, Identifiable {
         }
     }
 
+    /// Removes the tab of a shell that ended by itself. Replacing the last tab
+    /// would loop forever if its shell can't stay open, for example when the
+    /// startup command is `exec ssh server` and the server is unreachable. So
+    /// the first replacement skips the startup command, and if that one ends
+    /// early too, the workspace stays empty until it is next opened.
+    private func shellExited(_ id: TerminalSession.ID, after lifetime: TimeInterval) {
+        consecutiveEarlyExits = lifetime < Self.earlyExit ? consecutiveEarlyExits + 1 : 0
+        remove(id) {
+            switch consecutiveEarlyExits {
+            case 0: newTab()
+            case 1: open(TabRecord(directory: directory), running: nil)
+            default: consecutiveEarlyExits = 0
+            }
+        }
+    }
+
     /// Removes a tab, activating its right-hand neighbour (or left, at the end).
-    /// The last tab is always replaced by a fresh shell.
-    @discardableResult
+    /// The last tab is replaced by a fresh shell.
     private func remove(_ id: TerminalSession.ID) -> TerminalSession? {
+        remove(id) { newTab() }
+    }
+
+    @discardableResult
+    private func remove(_ id: TerminalSession.ID, replacingLast openReplacement: () -> Void) -> TerminalSession? {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return nil }
         let session = tabs.remove(at: index)
 
         if tabs.isEmpty {
             activeTabID = nil
-            newTab()
+            openReplacement()
         } else if activeTabID == id {
             activeTabID = tabs[min(index, tabs.count - 1)].id
         }

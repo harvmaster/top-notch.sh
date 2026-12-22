@@ -125,7 +125,7 @@ Bug reports, ideas and pull requests are welcome. Please open an issue first for
 
 ### Building from source
 
-You need Xcode 16 or newer and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+You need Xcode 16 or newer and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`). Xcode 26 and newer leave out the Metal compiler that SwiftTerm needs, so install it once with `xcodebuild -downloadComponent MetalToolchain`.
 
 ```bash
 git clone https://github.com/harvmaster/top-notch.sh.git

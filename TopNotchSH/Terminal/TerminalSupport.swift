@@ -163,14 +163,33 @@ extension Comparable {
 
 /// Escapes paths the way Terminal.app does when files are dropped on it.
 enum ShellEscaping {
-    private static let special = Set(" \t\n'\"\\()[]{}<>&;|$`!*?#~=%^,")
+    private static let special = Set(" \t'\"\\()[]{}<>&;|$`!*?#~=%^,".unicodeScalars)
 
     static func escape(_ path: String) -> String {
-        path.reduce(into: "") { result, character in
-            if special.contains(character) {
+        // A return typed at the prompt runs the line, and a backslash doesn't
+        // stop it, so names with control characters are quoted by code instead.
+        if path.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
+            return quoteByCode(path)
+        }
+        // Scalars, not characters: a combining mark must not hide what it follows.
+        var result = String.UnicodeScalarView()
+        for scalar in path.unicodeScalars {
+            if special.contains(scalar) {
                 result.append("\\")
             }
-            result.append(character)
+            result.append(scalar)
         }
+        return String(result)
+    }
+
+    /// `$'…'` quoting, with everything but plain ASCII letters, digits and a
+    /// few safe symbols written as `\xHH` bytes.
+    private static func quoteByCode(_ path: String) -> String {
+        let body = path.utf8.map { byte -> String in
+            let scalar = Unicode.Scalar(byte)
+            let isPlain = scalar.isASCII && (scalar.properties.isAlphabetic || scalar.properties.numericType != nil || " /._-".unicodeScalars.contains(scalar))
+            return isPlain ? String(Character(scalar)) : String(format: "\\x%02x", byte)
+        }
+        return "$'" + body.joined() + "'"
     }
 }

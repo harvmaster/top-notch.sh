@@ -138,6 +138,31 @@ final class ShellEscapingTests: XCTestCase {
         XCTAssertEqual(ShellEscaping.escape("/Users/me/My File (1).txt"), "/Users/me/My\\ File\\ \\(1\\).txt")
         XCTAssertEqual(ShellEscaping.escape("/tmp/it's"), "/tmp/it\\'s")
         XCTAssertEqual(ShellEscaping.escape("/usr/bin/env"), "/usr/bin/env")
+        XCTAssertEqual(ShellEscaping.escape("/tmp/café 日本"), "/tmp/café\\ 日本")
+    }
+
+    /// A return typed at the prompt would run whatever follows it in the name.
+    func testControlCharactersNeverReachThePrompt() {
+        XCTAssertEqual(ShellEscaping.escape("/tmp/a\rb"), "$'/tmp/a\\x0db'")
+        for name in ["a\rtouch x\r", "a\nb", "a\r\nb", "it's\u{1b}[A", "é\u{7f}"] {
+            let escaped = ShellEscaping.escape(name)
+            XCTAssertFalse(escaped.unicodeScalars.contains { $0.properties.generalCategory == .control }, escaped)
+        }
+    }
+
+    /// Asks real shells to read the escaped name back.
+    func testShellsReadEscapedNamesBack() throws {
+        for shell in ["/bin/zsh", "/bin/bash"] {
+            for name in ["/tmp/My File (1).txt", "a\rtouch x\r", "it's\n\"$HOME\" 100%", "é\u{7f}f0", "a;\u{301}b"] {
+                let process = Process(), pipe = Pipe()
+                process.executableURL = URL(fileURLWithPath: shell)
+                process.arguments = shell == "/bin/zsh" ? ["-f", "-c", "printf %s " + ShellEscaping.escape(name)] : ["-c", "printf %s " + ShellEscaping.escape(name)]
+                process.standardOutput = pipe
+                try process.run()
+                process.waitUntilExit()
+                XCTAssertEqual(Array(pipe.fileHandleForReading.readDataToEndOfFile()), Array(name.utf8), "\(shell): \(name.debugDescription)")
+            }
+        }
     }
 }
 

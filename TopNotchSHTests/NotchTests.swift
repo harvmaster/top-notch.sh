@@ -107,6 +107,29 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNotEqual(workspace.activeTabID, original)
     }
 
+    /// `exec ssh server` ends the shell when the server is unreachable. That
+    /// must not reopen and rerun it forever.
+    func testAStartupCommandThatEndsTheShellIsNotRepeated() {
+        let workspace = Workspace(name: "Servers", startupCommand: "exec false", makeSession: factory)
+        workspace.ensureTab()
+        workspace.activeTab?.onExit?()
+        XCTAssertEqual(launches.map(\.command), ["exec false", nil], "replaced by a plain shell")
+
+        workspace.activeTab?.onExit?()
+        XCTAssertEqual(launches.count, 2, "a shell that can't stay open is not replaced")
+        XCTAssertTrue(workspace.tabs.isEmpty)
+
+        workspace.ensureTab()
+        XCTAssertEqual(launches.last?.command, "exec false", "opening the notch tries again")
+    }
+
+    func testClosingTheLastTabYourselfStillRunsTheStartupCommand() {
+        let workspace = Workspace(name: "Servers", startupCommand: "ssh box", makeSession: factory)
+        workspace.ensureTab()
+        workspace.closeActiveTab()
+        XCTAssertEqual(launches.map(\.command), ["ssh box", "ssh box"])
+    }
+
     func testTabNavigationWraps() {
         let workspace = makeWorkspace()
         (0..<3).forEach { _ in workspace.newTab() }

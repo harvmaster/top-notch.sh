@@ -54,6 +54,7 @@ if [[ "$(xcode-select -p 2>/dev/null)" == "/Library/Developer/CommandLineTools" 
   export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 fi
 command -v xcodegen >/dev/null || die "xcodegen not found (brew install xcodegen)"
+xcrun metal --version >/dev/null 2>&1 || die "Metal compiler not found (xcodebuild -downloadComponent MetalToolchain)"
 
 # --- Signing identity ---------------------------------------------------------
 
