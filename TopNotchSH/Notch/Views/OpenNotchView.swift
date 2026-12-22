@@ -12,6 +12,11 @@ struct OpenNotchView: View {
         let settings = settingsStore.settings
         let geometry = controller.geometry
         let insets = settings.padding.insets(hasNotch: geometry.hasNotch)
+        let layout = controller.openLayoutSize
+        let terminalSize = CGSize(
+            width: max(0, layout.width - insets.horizontal * 2),
+            height: max(0, layout.height - geometry.headerHeight - Self.tabStripHeight - insets.top - insets.bottom)
+        )
 
         VStack(spacing: 0) {
             NotchHeader(controller: controller, workspace: workspace)
@@ -22,10 +27,11 @@ struct OpenNotchView: View {
                     TerminalSurface(session: tab)
                 }
             }
+            .frame(width: terminalSize.width, height: terminalSize.height)
             .padding(.top, insets.top)
-            .padding(.horizontal, insets.horizontal)
-            .padding(.bottom, insets.bottom)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // While the notch bounces, the space around the terminal stretches,
+            // not the terminal: resizing it would reflow its text every frame.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
             TabStrip(workspace: workspace) { controller.perform(.detachTab) }
                 .frame(height: Self.tabStripHeight)

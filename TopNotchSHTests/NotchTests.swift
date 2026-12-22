@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import TopNotchSH
 
@@ -39,9 +40,44 @@ final class ScreenGeometryTests: XCTestCase {
         XCTAssertEqual(laptop.clampOpenSize(CGSize(width: 5000, height: 5000)), CGSize(width: 1472, height: 942))
     }
 
+    /// A big bounce must not cover the display next to it.
+    func testWindowFrameStaysOnItsScreen() {
+        let frame = laptop.windowFrame(contentSize: CGSize(width: 1700, height: 1100), margin: 24)
+        XCTAssertEqual(frame, laptop.frame)
+    }
+
     func testWindowFrameHangsFromTopCenter() {
         let frame = monitor.windowFrame(contentSize: CGSize(width: 600, height: 300), margin: 20)
         XCTAssertEqual(frame, CGRect(x: 1512 + 1280 - 320, y: 1440 - 320, width: 640, height: 320))
+    }
+}
+
+final class NotchMotionTests: XCTestCase {
+    private let closed = CGSize(width: 190, height: 38)
+    private let open = CGSize(width: 640, height: 350)
+
+    /// Plays the real spring and checks it stays within the room set aside for
+    /// it, without setting aside much more than it uses.
+    func testRoomMatchesTheRealSpring() {
+        for damping in [0.1, 0.3, 0.5, 0.7, 0.9, 1, 1.5] {
+            let motion = NotchMotion.spring(response: 0.42, damping: damping)
+            let spring = Spring(response: 0.42, dampingRatio: damping)
+            for (start, target) in [(closed, open), (open, closed)] {
+                let widths = (0...6000).map { step in
+                    start.width + (target.width - start.width) * spring.value(target: 1.0, initialVelocity: 0, time: Double(step) / 1000)
+                }
+                let room = motion.largestSize(from: start, to: target).width
+                XCTAssertGreaterThanOrEqual(room, widths.max()!, "damping \(damping)")
+                XCTAssertLessThan(room, widths.max()! + 2, "damping \(damping)")
+            }
+        }
+    }
+
+    func testOnlyUnderdampedSpringsBounce() {
+        XCTAssertEqual(NotchMotion.ease(duration: 0.3).overshoot, 0)
+        XCTAssertEqual(NotchMotion.spring(response: 0.4, damping: 1).overshoot, 0)
+        XCTAssertGreaterThan(NotchMotion.spring(response: 0.4, damping: 0.8).overshoot, 0)
+        XCTAssertLessThan(NotchMotion.spring(response: 0.4, damping: 0).overshoot, 1, "a hand-edited 0 still settles")
     }
 }
 

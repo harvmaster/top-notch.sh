@@ -56,7 +56,8 @@ struct ScreenGeometry: Equatable {
     }
 
     /// Window frame for content of `size` hanging from the top-center of the
-    /// screen, with `margin` around the sides and bottom for the shadow.
+    /// screen, with `margin` around the sides and bottom for the shadow. Never
+    /// reaches past the screen, where it could cover part of another one.
     func windowFrame(contentSize size: CGSize, margin: CGFloat) -> CGRect {
         let width = size.width + margin * 2
         let height = size.height + margin
@@ -65,7 +66,7 @@ struct ScreenGeometry: Equatable {
             y: frame.maxY - height,
             width: width,
             height: height
-        )
+        ).intersection(frame)
     }
 }
 

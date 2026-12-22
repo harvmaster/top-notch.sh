@@ -12,9 +12,11 @@ protocol NotchControllerDelegate: AnyObject {
 /// Owns one screen's notch: its open/closed phase, its size, the workspace it
 /// shows, and the panel that renders it.
 ///
-/// All motion goes through `transition(to:size:animation:)`, which grows the
-/// panel before an animation and shrinks it afterwards, so a closed notch only
-/// ever covers the notch itself.
+/// All motion goes through `transition(to:size:motion:)`, which grows the
+/// panel before an animation and shrinks it afterwards. In between, the panel
+/// is larger than the notch, but clicks on its transparent part go through to
+/// the window below. (Setting `ignoresMouseEvents`, even to `false`, would turn
+/// that off.)
 @MainActor
 final class NotchController: ObservableObject {
     enum Phase {
@@ -47,6 +49,8 @@ final class NotchController: ObservableObject {
     let panel = NotchPanel()
     private let canvas: NotchCanvasView
     private var transitionID = 0
+    /// The largest size the notch reaches in the current animation, or `nil` at rest.
+    private var travelSize: CGSize?
     private var resizeOrigin: (size: CGSize, mouse: CGPoint)?
     private var activitySubscription: AnyCancellable?
 
@@ -70,7 +74,7 @@ final class NotchController: ObservableObject {
         panel.contentView = canvas
         panel.onResignKey = { [weak self] in self?.focusLost() }
         setHiddenFromScreenSharing(settings.settings.general.hideFromScreenSharing)
-        fitPanel(to: size, margin: 0)
+        fitPanel()
         panel.orderFrontRegardless()
         observeActivity()
     }
@@ -78,6 +82,8 @@ final class NotchController: ObservableObject {
     var id: ScreenID { geometry.id }
     var isOpen: Bool { phase == .open }
     var isKey: Bool { panel.isKeyWindow }
+    /// The size of the closed notch without an activity indicator.
+    var smallestSize: CGSize { geometry.closedSize(for: settings.settings.sizing) }
 
     // MARK: - Open / close
 
@@ -87,7 +93,7 @@ final class NotchController: ObservableObject {
         workspace.ensureTab()
 
         panel.isOpen = true
-        transition(to: .open, size: geometry.openSize(for: settings.settings.sizing), animation: openAnimation)
+        transition(to: .open, size: geometry.openSize(for: settings.settings.sizing), motion: openMotion)
         focus()
     }
 
@@ -104,7 +110,7 @@ final class NotchController: ObservableObject {
         endResize()
         isPinned = false
         panel.isOpen = false
-        transition(to: .closed, size: closedSize, animation: closeAnimation)
+        transition(to: .closed, size: closedSize, motion: closeMotion)
         delegate?.notchDidClose(self)
     }
 
@@ -139,7 +145,7 @@ final class NotchController: ObservableObject {
     /// The closed notch widens to make room for an indicator when a tab in
     /// the shown workspace needs attention.
     private var closedSize: CGSize {
-        var size = geometry.closedSize(for: settings.settings.sizing)
+        var size = smallestSize
         if activity != nil {
             size.width += Self.indicatorWidth * 2
         }
@@ -154,7 +160,7 @@ final class NotchController: ObservableObject {
                 let wasShowing = self.activity != nil
                 self.activity = activity
                 if !self.isOpen, wasShowing != (activity != nil) {
-                    self.transition(to: .closed, size: self.closedSize, animation: self.openAnimation)
+                    self.transition(to: .closed, size: self.closedSize, motion: self.openMotion)
                 }
             }
     }
@@ -170,10 +176,10 @@ final class NotchController: ObservableObject {
         let sizing = settings.settings.sizing
         let target = isOpen ? geometry.openSize(for: sizing) : closedSize
         guard target != size else {
-            fitPanel(to: size, margin: restingMargin)
+            fitPanel()
             return
         }
-        transition(to: phase, size: target, animation: isOpen ? resizeAnimation : nil)
+        transition(to: phase, size: target, motion: isOpen ? resizeMotion : nil)
     }
 
     func tearDown() {
@@ -194,6 +200,7 @@ final class NotchController: ObservableObject {
             resizeOrigin = (size, mouse)
             isResizing = true
             transitionID += 1
+            travelSize = nil
         }
         guard let origin = resizeOrigin else { return }
 
@@ -202,7 +209,7 @@ final class NotchController: ObservableObject {
             height: origin.size.height + (origin.mouse.y - mouse.y)
         ))
         openLayoutSize = size
-        fitPanel(to: size, margin: shadowMargin)
+        fitPanel()
     }
 
     func endResize() {
@@ -218,38 +225,45 @@ final class NotchController: ObservableObject {
 
     // MARK: - Motion
 
-    private func transition(to phase: Phase, size target: CGSize, animation: Animation?) {
+    private func transition(to phase: Phase, size target: CGSize, motion: NotchMotion?) {
         transitionID += 1
         let id = transitionID
         if phase == .open {
             openLayoutSize = target
         }
 
-        guard let animation else {
+        guard let motion else {
             self.phase = phase
             size = target
-            fitPanel(to: target, margin: restingMargin)
+            travelSize = nil
+            fitPanel()
             return
         }
 
-        // Grow first so nothing is clipped mid-flight; shrink as soon as the
-        // motion visibly lands (a spring's long tail would otherwise leave an
-        // invisible panel catching clicks for a second after closing).
-        fitPanel(
-            to: CGSize(width: max(size.width, target.width), height: max(size.height, target.height)),
-            margin: shadowMargin
-        )
-        withAnimation(animation, completionCriteria: .logicallyComplete) {
+        // Grow first so nothing is clipped mid-flight, and keep the room an
+        // interrupted animation already had. Shrink once the notch is still.
+        let largest = motion.largestSize(from: size, to: target, interrupting: travelSize != nil)
+        travelSize = travelSize.map {
+            CGSize(width: max($0.width, largest.width), height: max($0.height, largest.height))
+        } ?? largest
+        fitPanel()
+        withAnimation(motion.animation, completionCriteria: .removed) {
             self.phase = phase
             self.size = target
         } completion: { [weak self] in
             guard let self, self.transitionID == id else { return }
-            self.fitPanel(to: self.size, margin: self.restingMargin)
+            self.travelSize = nil
+            self.fitPanel()
         }
     }
 
-    private func fitPanel(to contentSize: CGSize, margin: CGFloat) {
-        let frame = geometry.windowFrame(contentSize: contentSize, margin: margin)
+    /// Fits the panel to the notch, with room for the current animation if any.
+    private func fitPanel() {
+        let frame = geometry.windowFrame(
+            contentSize: travelSize ?? size,
+            // The closed notch has no shadow, so at rest its panel hugs the shape.
+            margin: isOpen || travelSize != nil ? shadowMargin : 0
+        )
         guard panel.frame != frame else { return }
         panel.setFrame(frame, display: true)
     }
@@ -264,23 +278,17 @@ final class NotchController: ObservableObject {
         return appearance.shadowEnabled ? ceil(appearance.shadowRadius * 2.5) + 4 : 4
     }
 
-    /// The closed notch has no shadow, so its panel hugs the shape exactly and
-    /// never steals clicks from the menu bar around it.
-    private var restingMargin: CGFloat {
-        isOpen ? shadowMargin : 0
-    }
-
-    private var openAnimation: Animation {
+    private var openMotion: NotchMotion {
         let motion = settings.settings.motion
-        return .spring(response: motion.openResponse, dampingFraction: motion.openDamping)
+        return .spring(response: motion.openResponse, damping: motion.openDamping)
     }
 
-    private var closeAnimation: Animation {
+    private var closeMotion: NotchMotion {
         let motion = settings.settings.motion
-        return .spring(response: motion.closeResponse, dampingFraction: motion.closeDamping)
+        return .spring(response: motion.closeResponse, damping: motion.closeDamping)
     }
 
-    private var resizeAnimation: Animation {
-        .easeInOut(duration: settings.settings.motion.resizeDuration)
+    private var resizeMotion: NotchMotion {
+        .ease(duration: settings.settings.motion.resizeDuration)
     }
 }

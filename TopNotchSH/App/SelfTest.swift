@@ -410,7 +410,7 @@ final class SelfTest {
         check("closes on toggle", await until { !notch.isOpen })
         let shrank = await until(5) { notch.panel.frame.size == closedSize }
         log("  panel shrank \(String(format: "%.2f", Date().timeIntervalSince(closeStarted)))s after close")
-        check("closed panel shrinks back to the notch within 1s", shrank && Date().timeIntervalSince(closeStarted) < 1, "\(notch.panel.frame.size)")
+        check("closed panel shrinks back to the notch once it is still", shrank && Date().timeIntervalSince(closeStarted) < 2, "\(notch.panel.frame.size)")
         await screenshot("10-closed-again")
 
         // Click to open
@@ -693,8 +693,7 @@ final class SelfTest {
         let baseWidth = notch.geometry.closedSize(for: settings.settings.sizing).width
         check("finished command lights up the closed notch", await until(5) { workspace.activity == .finished && notch.activity == .finished })
         check("closed notch widens for the indicator", await until(2) { notch.size.width == baseWidth + NotchController.indicatorWidth * 2 }, "\(notch.size.width)")
-        await sleep(0.6)
-        check("panel fits the wider closed notch", notch.panel.frame.width == baseWidth + NotchController.indicatorWidth * 2, "\(notch.panel.frame.width)")
+        check("panel fits the wider closed notch", await until(3) { notch.panel.frame.width == baseWidth + NotchController.indicatorWidth * 2 }, "\(notch.panel.frame.width)")
         await screenshot("13-activity-finished")
         model.perform(.toggleNotch)
         check("opening the notch clears the activity", await until { notch.isOpen && workspace.activity == nil })
