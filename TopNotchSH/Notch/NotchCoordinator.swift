@@ -233,7 +233,8 @@ final class NotchCoordinator: ObservableObject {
         controllers.values.first { $0.isOpen && $0.isKey }
     }
 
-    private var notchUnderPointer: NotchController? {
+    /// The notch that the global shortcut opens.
+    var notchUnderPointer: NotchController? {
         let pointer = NSEvent.mouseLocation
         return controllers.values.first { NSMouseInRect(pointer, $0.geometry.frame, false) }
             ?? controllers.values.first { $0.geometry.frame.origin == .zero }

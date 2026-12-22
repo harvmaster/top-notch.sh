@@ -66,7 +66,7 @@ final class SelfTest {
         }
         defer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         await sleep(1)
-        guard let notch = model.coordinator.controllers.values.first else {
+        guard let notch = model.coordinator.notchUnderPointer else {
             check("a notch panel exists", false)
             return
         }
@@ -462,7 +462,7 @@ final class SelfTest {
             $0.general.hasSeenWelcome = true
         }
         await sleep(1)
-        guard let notch = model.coordinator.controllers.values.first else { return }
+        guard let notch = model.coordinator.notchUnderPointer else { return }
         model.perform(.toggleNotch)
         _ = await until { notch.isOpen && notch.panel.isKeyWindow }
         let workspace = notch.workspace
@@ -582,7 +582,7 @@ final class SelfTest {
         await settle()
         report("launched, notch closed, no shells", previous: &last)
 
-        guard let notch = model.coordinator.controllers.values.first else { return }
+        guard let notch = model.coordinator.notchUnderPointer else { return }
         model.perform(.toggleNotch)
         _ = await until { notch.isOpen }
         let workspace = notch.workspace
