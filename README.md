@@ -177,9 +177,16 @@ Built with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) and [Sparkle]
 
 ### Making a release (maintainers)
 
-Change `MARKETING_VERSION` in `project.yml` and get it onto `main`. GitHub Actions ([`ci.yml`](.github/workflows/ci.yml)) then runs the tests, builds, signs and notarizes the app, and publishes the release `v<version>` with the disk image and `appcast.xml`. Installed copies find the update through the attached `appcast.xml`. Pushes that don't change the version are only tested.
+GitHub Actions ([`ci.yml`](.github/workflows/ci.yml)) tests, builds, signs, notarizes and publishes the app:
 
-One-time setup: on GitHub, under **Settings → Environments**, create an environment named `release`, allow only the `main` branch to use it, and add these secrets to it.
+1. **Betas:** change `MARKETING_VERSION` in `project.yml` to the next version, say `0.1.3`, and get it onto `main`. That publishes `v0.1.3-beta.1` as a GitHub pre-release. Every later push to `main` publishes the next beta, until 0.1.3 is released.
+2. **Full release:** tag the commit with `git tag v0.1.3 && git push origin v0.1.3`. Don't create the tag on GitHub's Releases page: that publishes an empty release before the app is built.
+
+After a full release, pushes to `main` are only tested until `MARKETING_VERSION` changes again.
+
+Installed copies find updates through the `appcast.xml` attached to the latest full release, so they are never offered a beta. Betas are downloaded by hand, and update themselves to the next full release.
+
+One-time setup: on GitHub, under **Settings → Environments**, create an environment named `release`, allow only the `main` branch and `v*` tags to use it, and add these secrets to it.
 
 | Secret | Where it comes from |
 | --- | --- |

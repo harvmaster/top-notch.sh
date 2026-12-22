@@ -1,6 +1,8 @@
-# Tests every pull request and every push to main. When a push to main changes
-# MARKETING_VERSION in project.yml to a version that hasn't been released, it
-# also builds, signs, notarizes and publishes that version.
+# Tests every pull request, every push to main and every version tag. It also
+# builds, signs, notarizes and publishes:
+#   - a beta (v0.1.3-beta.1, then .2, ...) for each push to main, until the
+#     MARKETING_VERSION in project.yml has been released
+#   - the full release, when that version is tagged (v0.1.3)
 #
 # The secrets it needs are listed in the README, under "Making a release".
 name: CI
@@ -8,6 +10,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -33,18 +36,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Look for a new version
+      - name: Choose the version to publish
         id: version
         run: |
           version="$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)" *$/\1/p' project.yml)"
           [[ -n "$version" ]] || { echo "::error::No MARKETING_VERSION in project.yml"; exit 1; }
-          status=0
-          git ls-remote --exit-code --tags origin "refs/tags/v$version" || status=$?
-          case $status in
-            0) echo "v$version is already released" ;;
-            2) echo "v$version is new"; echo "new-version=$version" >>"$GITHUB_OUTPUT" ;;
-            *) exit $status ;;
-          esac
+          tags="$(git ls-remote --tags origin "v$version*" | sed 's|.*refs/tags/||')"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$version" ]] ||
+              { echo "::error::The tag $GITHUB_REF_NAME doesn't match MARKETING_VERSION $version in project.yml"; exit 1; }
+          elif grep -qxF "v$version" <<<"$tags"; then
+            echo "v$version is already released"
+            exit 0
+          else
+            last="$(sed -n "s/^v$version-beta\.\([0-9]*\)$/\1/p" <<<"$tags" | sort -n | tail -1)"
+            version="$version-beta.$((last + 1))"
+          fi
+          echo "Next: v$version"
+          echo "new-version=$version" >>"$GITHUB_OUTPUT"
 
       - name: Install build tools
         run: |
@@ -61,7 +70,7 @@ jobs:
     if: github.event_name == 'push' && needs.test.outputs.new-version != ''
     runs-on: macos-26
     timeout-minutes: 60
-    # Holds the secrets, and only lets main use them.
+    # Holds the secrets, and only lets main and version tags use them.
     environment: release
     permissions:
       contents: write # to create the release
@@ -115,11 +124,19 @@ jobs:
           NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
           NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        run: ./scripts/release.sh
+        run: RELEASE_VERSION="$VERSION" ./scripts/release.sh
 
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$VERSION" "dist/TopNotchSH-$VERSION.dmg" dist/appcast.xml \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes
+          # Installed copies read the update feed of the latest full release, so they aren't offered betas.
+          if [[ "$VERSION" == *-beta.* ]]; then
+            options=(--prerelease --target "$GITHUB_SHA")
+          else
+            options=(--verify-tag dist/appcast.xml)
+          fi
+          # The notes list what changed since the last full release.
+          previous="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          gh release create "v$VERSION" "dist/TopNotchSH-$VERSION.dmg" "${options[@]}" \
+            --repo "$GITHUB_REPOSITORY" --title "v$VERSION" --generate-notes --notes-start-tag "$previous"

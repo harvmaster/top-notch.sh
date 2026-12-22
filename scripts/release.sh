@@ -10,6 +10,7 @@
 #   ./scripts/release.sh --no-notarize
 #       Skips notarization, for a quick test build.
 #
+#   RELEASE_VERSION=0.1.3-beta.1                              build a beta
 #   SIGN_IDENTITY="Developer ID Application: Name (TEAMID)"   pick an identity
 #   NOTARY_PROFILE=other-profile                              use another profile
 #
@@ -24,7 +25,7 @@
 #
 # Output: dist/TopNotchSH-<version>.dmg and dist/appcast.xml. CI attaches both
 # to the GitHub release tagged v<version>; installed copies find the update
-# through the appcast attached to the latest release.
+# through the appcast attached to the latest full release. Betas go without it.
 set -euo pipefail
 
 NOTARIZE=1
@@ -44,7 +45,10 @@ WORK_DIR="$BUILD_DIR/package"
 DIST_DIR="$ROOT/dist"
 ENTITLEMENTS="$ROOT/TopNotchSH/Resources/TopNotchSH.entitlements"
 setting() { sed -n "s/^ *$1: *\"\{0,1\}\([^\"]*\)\"\{0,1\} *$/\1/p" "$ROOT/project.yml" | head -1; }
-VERSION="$(setting MARKETING_VERSION)"
+VERSION="${RELEASE_VERSION:-$(setting MARKETING_VERSION)}"
+# Sparkle ignores what follows a hyphen, so 0.1.3-beta.1 would equal 0.1.3 and
+# never update to it. It does sort 0.1.3b1 before 0.1.3b2 and 0.1.3.
+BUILD_NUMBER="${VERSION/-beta./b}"
 REPOSITORY="$(setting GITHUB_REPOSITORY)"
 [[ -n "$VERSION" && -n "$REPOSITORY" ]] || { echo "MARKETING_VERSION and GITHUB_REPOSITORY must be set in project.yml" >&2; exit 1; }
 DMG="$DIST_DIR/TopNotchSH-$VERSION.dmg"
@@ -109,6 +113,8 @@ xcodebuild \
   ARCHS=arm64 \
   -derivedDataPath "$BUILD_DIR/derived" \
   -skipPackagePluginValidation \
+  MARKETING_VERSION="$VERSION" \
+  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
   CODE_SIGN_IDENTITY=- \
   CODE_SIGN_STYLE=Manual \
   DEVELOPMENT_TEAM= \
