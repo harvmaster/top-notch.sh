@@ -71,6 +71,8 @@ targets:
         # Sparkle: the update feed is attached to every GitHub release, and only
         # updates signed with the matching private key are accepted.
         SUFeedURL: "https://github.com/$(GITHUB_REPOSITORY)/releases/latest/download/appcast.xml"
+        # Read instead when trying betas: the same feed plus the newest beta.
+        BetaFeedURL: "https://github.com/$(GITHUB_REPOSITORY)/releases/latest/download/appcast-beta.xml"
         SUPublicEDKey: K6E1Ss9GtXwtZzYQLyRorJIv+QnfjOuR4MWx9rqwMxs=
         NSHumanReadableCopyright: "Copyright © 2026 Harvey Zuccon. Released under the MIT License."
         # Shown in macOS permission prompts when a command run in the terminal

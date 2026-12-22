@@ -118,6 +118,8 @@ private struct UpdatesSection: View {
                 ForEach(UpdatePolicy.allCases) { Text($0.title).tag($0) }
             }
             Caption(store.settings.updates.policy.detail)
+            Toggle("Try the beta", isOn: store.binding(\.updates.includesBetas))
+            Caption("Get new versions early, before they're fully tested. If you turn this off, you keep the version you have until the next full release.")
 
             if let ready = updates.readyVersion {
                 HStack {
