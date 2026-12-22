@@ -106,13 +106,11 @@ private struct GeneralPage: View {
     }
 }
 
+private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+
 private struct UpdatesSection: View {
     @EnvironmentObject private var store: SettingsStore
     @EnvironmentObject private var updates: UpdateController
-
-    private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
-    }
 
     var body: some View {
         Section {
@@ -131,7 +129,7 @@ private struct UpdatesSection: View {
             }
 
             HStack {
-                Text("Version \(version)")
+                Text("Version \(appVersion)")
                 if let lastCheck = updates.lastCheck {
                     Text("· checked \(lastCheck, format: .relative(presentation: .named))")
                         .foregroundStyle(.secondary)
@@ -598,10 +596,6 @@ private struct WorkspaceSection: View {
 // MARK: - About
 
 private struct AboutPage: View {
-    private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
-    }
-
     var body: some View {
         VStack(spacing: 12) {
             Image(nsImage: NSApp.applicationIconImage)
@@ -609,7 +603,7 @@ private struct AboutPage: View {
                 .frame(width: 96, height: 96)
             Text("Top NotchSH")
                 .font(.largeTitle.weight(.semibold))
-            Text("Version \(version)")
+            Text("Version \(appVersion)")
                 .foregroundStyle(.secondary)
             Text("A terminal that lives in your notch.")
                 .foregroundStyle(.secondary)

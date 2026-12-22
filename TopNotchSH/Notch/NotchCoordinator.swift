@@ -87,8 +87,6 @@ final class NotchCoordinator: ObservableObject {
             } else {
                 notchUnderPointer?.open()
             }
-        case .closeNotch:
-            notch?.close()
         case .newTab:
             notch?.workspace.newTab()
         case .closeTab:

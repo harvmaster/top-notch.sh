@@ -123,10 +123,6 @@ final class NotchController: ObservableObject {
         panel.sharingType = hidden ? .none : .readOnly
     }
 
-    func toggle() {
-        isOpen ? close() : open()
-    }
-
     func perform(_ command: Command) {
         delegate?.notch(self, perform: command)
     }

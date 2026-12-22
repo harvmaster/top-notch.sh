@@ -3,7 +3,6 @@ import Foundation
 /// A user intent, independent of how it was triggered (hotkey, menu, button).
 enum Command: Equatable {
     case toggleNotch
-    case closeNotch
     case showSettings
     case newTab
     case closeTab
