@@ -15,12 +15,15 @@
 #
 # Notarization uses the keychain profile "top-notchsh". Create it once with:
 #   xcrun notarytool store-credentials top-notchsh --apple-id you@example.com --team-id TEAMID
+# or an App Store Connect API key, which is what CI does:
+#   NOTARY_KEY=<path to .p8> NOTARY_KEY_ID=<id> NOTARY_ISSUER_ID=<id>
 #
 # Sparkle updates are signed with the keychain key "top-notchsh" (created with
-# Sparkle's generate_keys --account top-notchsh); its public key is in project.yml.
+# Sparkle's generate_keys --account top-notchsh), or with the key in
+# SPARKLE_PRIVATE_KEY. Its public key is in project.yml.
 #
-# Output: dist/TopNotchSH-<version>.dmg and dist/appcast.xml. Upload both to
-# the GitHub release tagged v<version>; installed copies find the update
+# Output: dist/TopNotchSH-<version>.dmg and dist/appcast.xml. CI attaches both
+# to the GitHub release tagged v<version>; installed copies find the update
 # through the appcast attached to the latest release.
 set -euo pipefail
 
@@ -72,16 +75,20 @@ case "$IDENTITY" in
   *) DISTRIBUTABLE=0 ;;
 esac
 
-# Notarize by default with a Developer ID. An explicitly named profile must
+# Notarize by default with a Developer ID. An explicitly given login must
 # work; the default one is skipped with a warning if it hasn't been set up.
-PROFILE="${NOTARY_PROFILE:-top-notchsh}"
+NOTARY_LOGIN=(--keychain-profile "${NOTARY_PROFILE:-top-notchsh}")
+if [[ -n "${NOTARY_KEY:-}" ]]; then
+  NOTARY_LOGIN=(--key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
+fi
+NOTARY_REQUIRED="${NOTARY_KEY:-}${NOTARY_PROFILE:-}"
 if [[ $NOTARIZE -eq 1 && $DISTRIBUTABLE -eq 0 ]]; then
-  [[ -n "${NOTARY_PROFILE:-}" ]] && die "Notarization needs a \"Developer ID Application\" certificate; found only: $IDENTITY"
+  [[ -n "$NOTARY_REQUIRED" ]] && die "Notarization needs a \"Developer ID Application\" certificate; found only: $IDENTITY"
   NOTARIZE=0
 fi
-if [[ $NOTARIZE -eq 1 ]] && ! xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
-  [[ -n "${NOTARY_PROFILE:-}" ]] && die "Notary profile \"$PROFILE\" isn't usable (see xcrun notarytool store-credentials)"
-  warn "Notary profile \"$PROFILE\" not found; building without notarization"
+if [[ $NOTARIZE -eq 1 ]] && ! xcrun notarytool history "${NOTARY_LOGIN[@]}" >/dev/null 2>&1; then
+  [[ -n "$NOTARY_REQUIRED" ]] && die "Apple's notary service refused the given login (check it with xcrun notarytool history)"
+  warn "Notary profile \"top-notchsh\" not found; building without notarization"
   NOTARIZE=0
 fi
 
@@ -213,7 +220,7 @@ codesign "${DMG_SIGN_ARGS[@]}" "$DMG"
 
 if [[ $NOTARIZE -eq 1 ]]; then
   step "Notarizing (this usually takes a few minutes)"
-  xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait
+  xcrun notarytool submit "$DMG" "${NOTARY_LOGIN[@]}" --wait
   xcrun stapler staple "$DMG"
   spctl --assess --type open --context context:primary-signature --verbose "$DMG"
 fi
@@ -222,18 +229,27 @@ fi
 
 step "Generating the update feed"
 FEED_DIR="$WORK_DIR/feed"
+FEED="$DIST_DIR/appcast.xml"
 mkdir -p "$FEED_DIR"
 cp "$DMG" "$FEED_DIR/"
-"$BUILD_DIR/derived/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast" \
-  --account top-notchsh \
+# Add to the published feed, so it keeps listing earlier versions.
+curl -fsSL --retry 3 "https://github.com/$REPOSITORY/releases/latest/download/appcast.xml" -o "$FEED" ||
+  warn "Could not download the published feed; the new one won't list earlier versions"
+SPARKLE_KEY=(--account top-notchsh)
+[[ -n "${SPARKLE_PRIVATE_KEY:-}" ]] && SPARKLE_KEY=(--ed-key-file -)
+printf '%s' "${SPARKLE_PRIVATE_KEY:-}" |
+  "$BUILD_DIR/derived/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast" \
+  "${SPARKLE_KEY[@]}" \
   --download-url-prefix "${DOWNLOAD_URL_PREFIX:-https://github.com/$REPOSITORY/releases/download/v$VERSION/}" \
   --full-release-notes-url "https://github.com/$REPOSITORY/releases/tag/v$VERSION" \
   --link "https://github.com/$REPOSITORY" \
-  -o "$DIST_DIR/appcast.xml" \
+  -o "$FEED" \
   "$FEED_DIR" >/dev/null
+# Signed with the wrong key, every installed copy would refuse the update.
+swift "$ROOT/scripts/check-update.swift" "$FEED" "$DMG" "$STAGING/$APP_NAME.app" ||
+  die "Installed copies would refuse this update"
 
 step "Done: ${DMG#"$ROOT"/} and dist/appcast.xml"
-printf '  Publish: create the GitHub release v%s in %s and attach both files.\n' "$VERSION" "$REPOSITORY"
 if [[ $NOTARIZE -eq 0 ]]; then
   if [[ $DISTRIBUTABLE -eq 1 ]]; then
     warn "Signed for distribution but not notarized; other Macs will warn when opening it."

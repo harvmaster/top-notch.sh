@@ -1,0 +1,128 @@
+# Tests every pull request and every push to main. When a push to main changes
+# MARKETING_VERSION in project.yml to a version that hasn't been released, it
+# also builds, signs, notarizes and publishes that version.
+#
+# The secrets it needs are listed in the README, under "Making a release".
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# One run at a time on main, so a version is never published twice.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 30
+    outputs:
+      new-version: ${{ steps.version.outputs.new-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Look for a new version
+        id: version
+        run: |
+          version="$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)" *$/\1/p' project.yml)"
+          [[ -n "$version" ]] || { echo "::error::No MARKETING_VERSION in project.yml"; exit 1; }
+          status=0
+          git ls-remote --exit-code --tags origin "refs/tags/v$version" || status=$?
+          case $status in
+            0) echo "v$version is already released" ;;
+            2) echo "v$version is new"; echo "new-version=$version" >>"$GITHUB_OUTPUT" ;;
+            *) exit $status ;;
+          esac
+
+      - name: Install build tools
+        run: |
+          brew install xcodegen
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Unit tests
+        run: |
+          xcodegen generate
+          xcodebuild -project TopNotchSH.xcodeproj -scheme TopNotchSH -destination 'platform=macOS' -skipPackagePluginValidation test
+
+  release:
+    needs: test
+    if: github.event_name == 'push' && needs.test.outputs.new-version != ''
+    runs-on: macos-26
+    timeout-minutes: 60
+    # Holds the secrets, and only lets main use them.
+    environment: release
+    permissions:
+      contents: write # to create the release
+    env:
+      VERSION: ${{ needs.test.outputs.new-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up signing
+        env:
+          DEVELOPER_ID_CERTIFICATE: ${{ secrets.DEVELOPER_ID_CERTIFICATE }}
+          DEVELOPER_ID_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          missing=0
+          for name in DEVELOPER_ID_CERTIFICATE DEVELOPER_ID_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER_ID SPARKLE_PRIVATE_KEY; do
+            [[ -n "${!name}" ]] || { echo "::error::The secret $name isn't set (see the README)"; missing=1; }
+          done
+          [[ $missing -eq 0 ]] || exit 1
+
+          printf '%s' "$NOTARY_KEY" >"$RUNNER_TEMP/notary.p8"
+
+          # A keychain of its own, which codesign may use without asking.
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(uuidgen)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$DEVELOPER_ID_CERTIFICATE" | base64 --decode >"$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$DEVELOPER_ID_PASSWORD" -k "$keychain" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          # Apple's certificates that link it to the root; an exported certificate leaves them out.
+          for authority in DeveloperIDCA DeveloperIDG2CA; do
+            curl -fsSL --retry 3 "https://www.apple.com/certificateauthority/$authority.cer" -o "$RUNNER_TEMP/$authority.cer"
+            security import "$RUNNER_TEMP/$authority.cer" -k "$keychain"
+          done
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          security find-identity -v -p codesigning "$keychain" | grep -q "Developer ID Application" ||
+            { echo "::error::DEVELOPER_ID_CERTIFICATE isn't a valid Developer ID Application certificate with its private key (expired?)"; exit 1; }
+
+      - name: Install build tools
+        run: |
+          brew install xcodegen
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Build, sign and notarize
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: NOTARY_KEY="$RUNNER_TEMP/notary.p8" ./scripts/release.sh
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" "dist/TopNotchSH-$VERSION.dmg" dist/appcast.xml \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes

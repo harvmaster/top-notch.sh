@@ -177,17 +177,21 @@ Built with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) and [Sparkle]
 
 ### Making a release (maintainers)
 
-1. Set `MARKETING_VERSION` in `project.yml`.
-2. Run `./scripts/release.sh`. It builds, signs, notarizes, and writes `dist/TopNotchSH-<version>.dmg` and `dist/appcast.xml`.
-3. Create a GitHub release tagged `v<version>` and attach both files. Installed copies find the update through the attached `appcast.xml`.
+Change `MARKETING_VERSION` in `project.yml` and get it onto `main`. GitHub Actions ([`ci.yml`](.github/workflows/ci.yml)) then runs the tests, builds, signs and notarizes the app, and publishes the release `v<version>` with the disk image and `appcast.xml`. Installed copies find the update through the attached `appcast.xml`. Pushes that don't change the version are only tested.
 
-Keep `dist/appcast.xml` between releases, because each release adds to it. `./scripts/release.sh --help` lists the options.
+One-time setup: on GitHub, under **Settings → Environments**, create an environment named `release`, allow only the `main` branch to use it, and add these secrets to it.
 
-One-time setup on a new Mac:
+| Secret | Where it comes from |
+| --- | --- |
+| `DEVELOPER_ID_CERTIFICATE` | Your **Developer ID Application** certificate. In Keychain Access → My Certificates, export it as a `.p12` with a password, then copy it with `base64 -i <file>.p12 \| pbcopy`. |
+| `DEVELOPER_ID_PASSWORD` | The password you gave that `.p12`. |
+| `NOTARY_KEY` | A team key with the Developer role, from App Store Connect → Users and Access → Integrations. Paste the contents of the `.p8` file, which can only be downloaded once. |
+| `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID` | Shown on the same page. |
+| `SPARKLE_PRIVATE_KEY` | The Sparkle update key: the contents of the file written by `generate_keys --account top-notchsh -x <file>`. |
 
-- A **Developer ID Application** certificate: Xcode → Settings → Accounts → Manage Certificates → **+**.
-- Notarization login, saved in the Keychain: `xcrun notarytool store-credentials top-notchsh --apple-id <you> --team-id <TEAMID>`.
-- The **Sparkle update key**, which must be in the Keychain under the name `top-notchsh`. Back it up: without it, installed copies can never be updated again. To export it, run `generate_keys --account top-notchsh -x <file>`, and keep the file outside the repo. To import it on another Mac, run `generate_keys --account top-notchsh -f <file>`. The tool is in `build/release/derived/SourcePackages/artifacts/sparkle/Sparkle/bin/` after a release build.
+Delete the exported files afterwards, but keep a backup of the **Sparkle update key** somewhere safe outside the repo: without it, installed copies can never be updated again.
+
+`./scripts/release.sh` does the same build on your own Mac, without publishing it. It takes the certificate and the Sparkle key (named `top-notchsh`) from your Keychain; `--help` explains the rest. After a build, `generate_keys` is in `build/release/derived/SourcePackages/artifacts/sparkle/Sparkle/bin/`, and `generate_keys --account top-notchsh -f <file>` imports the key on another Mac.
 
 ## To do
 
