@@ -243,10 +243,16 @@ final class NotchController: ObservableObject {
             CGSize(width: max($0.width, largest.width), height: max($0.height, largest.height))
         } ?? largest
         fitPanel()
-        withAnimation(motion.animation, completionCriteria: .removed) {
+        withAnimation(motion.animation) {
             self.phase = phase
             self.size = target
-        } completion: { [weak self] in
+        }
+
+        // SwiftUI's own completion also waits for other animations in the
+        // notch, and never comes if the activity indicator appears mid-flight.
+        let distance = max(largest.width, largest.height)
+        let startDelay = 0.15 // until SwiftUI draws the first frame, on a busy Mac
+        DispatchQueue.main.asyncAfter(deadline: .now() + startDelay + motion.settlingTime(distance)) { [weak self] in
             guard let self, self.transitionID == id else { return }
             self.travelSize = nil
             self.fitPanel()

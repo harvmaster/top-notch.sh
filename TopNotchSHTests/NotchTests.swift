@@ -73,6 +73,24 @@ final class NotchMotionTests: XCTestCase {
         }
     }
 
+    /// The window shrinks to fit after the settling time, so the notch must be
+    /// still by then, even if it was moving the wrong way at the start.
+    func testStillAfterSettlingTime() {
+        let distance = 640.0, response = 0.42
+        for damping in [0.1, 0.3, 0.5, 0.7, 0.9, 1, 1.5] {
+            let settled = NotchMotion.spring(response: response, damping: damping).settlingTime(distance)
+            let spring = Spring(response: response, dampingRatio: damping)
+            for velocity in [0, -distance * 2 * .pi / response] {
+                let error = (0...3000).map { step in
+                    abs(distance - spring.value(target: distance, initialVelocity: velocity, time: settled + Double(step) / 1000))
+                }.max()!
+                XCTAssertLessThan(error, 0.5, "damping \(damping), velocity \(velocity)")
+            }
+        }
+        XCTAssertLessThan(NotchMotion.spring(response: response, damping: 0.8).settlingTime(distance), 1.2, "no longer than needed")
+        XCTAssertEqual(NotchMotion.ease(duration: 0.3).settlingTime(distance), 0.3)
+    }
+
     func testOnlyUnderdampedSpringsBounce() {
         XCTAssertEqual(NotchMotion.ease(duration: 0.3).overshoot, 0)
         XCTAssertEqual(NotchMotion.spring(response: 0.4, damping: 1).overshoot, 0)
