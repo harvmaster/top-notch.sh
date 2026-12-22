@@ -25,7 +25,8 @@
 #
 # Output: dist/TopNotchSH-<version>.dmg and dist/appcast.xml. CI attaches both
 # to the GitHub release tagged v<version>; installed copies find the update
-# through the appcast attached to the latest full release. Betas go without it.
+# through the appcast attached to the latest full release. A beta's appcast goes
+# there too, as appcast-beta.xml, for copies that try betas.
 set -euo pipefail
 
 NOTARIZE=1

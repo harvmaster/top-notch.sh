@@ -130,13 +130,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Installed copies read the update feed of the latest full release, so they aren't offered betas.
-          if [[ "$VERSION" == *-beta.* ]]; then
-            options=(--prerelease --target "$GITHUB_SHA")
+          export GH_REPO="$GITHUB_REPOSITORY"
+          # The latest full release. The notes list what changed since then.
+          latest="$(gh release view --json tagName --jq .tagName)"
+          create=(gh release create "v$VERSION" "dist/TopNotchSH-$VERSION.dmg" --title "v$VERSION" --generate-notes --notes-start-tag "$latest")
+
+          # Installed copies read the update feeds of the latest full release:
+          # appcast-beta.xml when trying betas, otherwise appcast.xml.
+          cp dist/appcast.xml dist/appcast-beta.xml
+          if [[ "$VERSION" != *-beta.* ]]; then
+            "${create[@]}" --verify-tag dist/appcast.xml dist/appcast-beta.xml
+          elif git ls-remote --exit-code --tags origin "v${VERSION%-beta.*}"; then
+            # Its feed would hide the full release from people trying betas.
+            echo "::notice::v${VERSION%-beta.*} was tagged in the meantime, so v$VERSION isn't published"
           else
-            options=(--verify-tag dist/appcast.xml)
+            "${create[@]}" --prerelease --target "$GITHUB_SHA"
+            gh release upload "$latest" dist/appcast-beta.xml --clobber
           fi
-          # The notes list what changed since the last full release.
-          previous="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
-          gh release create "v$VERSION" "dist/TopNotchSH-$VERSION.dmg" "${options[@]}" \
-            --repo "$GITHUB_REPOSITORY" --title "v$VERSION" --generate-notes --notes-start-tag "$previous"

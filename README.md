@@ -92,6 +92,8 @@ Top NotchSH checks for new versions here on GitHub. Choose what happens in **Set
 - **Install automatically when idle.** Waits until every terminal is at its prompt and you haven't typed for two minutes.
 - **Check manually.** Use **Check for Updates…** in the menu bar icon.
 
+Turn on **Try the beta** to get new versions before their full release. Betas download by themselves (unless you check manually), then install the way you chose above. If you turn it off, you keep the version you have until the next full release.
+
 Your tabs reopen in their folders after an update.
 
 ## Troubleshooting
@@ -184,7 +186,7 @@ GitHub Actions ([`ci.yml`](.github/workflows/ci.yml)) tests, builds, signs, nota
 
 After a full release, pushes to `main` are only tested until `MARKETING_VERSION` changes again.
 
-Installed copies find updates through the `appcast.xml` attached to the latest full release, so they are never offered a beta. Betas are downloaded by hand, and update themselves to the next full release.
+Installed copies find updates through two feeds attached to the latest full release: `appcast.xml`, and `appcast-beta.xml` for copies with **Try the beta** turned on. Each beta replaces only the second one. Every beta updates to the full release, with or without that setting.
 
 One-time setup: on GitHub, under **Settings → Environments**, create an environment named `release`, allow only the `main` branch and `v*` tags to use it, and add these secrets to it.
 

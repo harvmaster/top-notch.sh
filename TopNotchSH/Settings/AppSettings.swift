@@ -72,6 +72,13 @@ enum UpdatePolicy: String, Codable, CaseIterable, Identifiable {
 
 struct UpdateSettings: Codable, Equatable {
     var policy = UpdatePolicy.ask
+    /// Try new versions before their full release.
+    var includesBetas = false
+
+    /// Betas are always downloaded ahead; installing them still follows `policy`.
+    var downloadsAutomatically: Bool {
+        policy.downloadsAutomatically || (includesBetas && policy.checksAutomatically)
+    }
 }
 
 /// What makes the closed notch light up for a tab you are not looking at.

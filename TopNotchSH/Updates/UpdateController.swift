@@ -21,10 +21,10 @@ struct IdleCheck {
     }
 }
 
-/// Keeps the app up to date with Sparkle, following the user's `UpdatePolicy`.
+/// Keeps the app up to date with Sparkle, following the user's `UpdateSettings`.
 ///
-/// Sparkle keeps its own preferences, so the policy in `settings.json` is
-/// pushed into it on launch and whenever it changes.
+/// Sparkle keeps its own preferences, so the ones in `settings.json` are
+/// pushed into it on launch and whenever they change.
 @MainActor
 final class UpdateController: NSObject, ObservableObject {
     @Published private(set) var isAvailable = false
@@ -39,6 +39,9 @@ final class UpdateController: NSObject, ObservableObject {
     private let idleCheck = IdleCheck()
     private var controller: SPUStandardUpdaterController?
     private var installNow: (() -> Void)?
+    /// An update was downloaded that the user must be asked about.
+    private var hasUpdateToAskAbout = false
+    private var includedBetas = false
     private var idleTimer: Timer?
     private var subscriptions = Set<AnyCancellable>()
 
@@ -61,7 +64,7 @@ final class UpdateController: NSObject, ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.lastCheck = $0 }
             .store(in: &subscriptions)
-        settings.publisher(\.updates.policy)
+        settings.publisher(\.updates)
             .sink { [weak self] in self?.apply($0) }
             .store(in: &subscriptions)
 
@@ -91,10 +94,16 @@ final class UpdateController: NSObject, ObservableObject {
         installNow()
     }
 
-    private func apply(_ policy: UpdatePolicy) {
+    private func apply(_ updates: UpdateSettings) {
         guard let updater = controller?.updater else { return }
-        updater.automaticallyChecksForUpdates = policy.checksAutomatically
-        updater.automaticallyDownloadsUpdates = policy.downloadsAutomatically
+        updater.automaticallyChecksForUpdates = updates.policy.checksAutomatically
+        updater.automaticallyDownloadsUpdates = updates.downloadsAutomatically
+        // Look for a beta as soon as they're turned on, not at the next daily check.
+        if updates.includesBetas, !includedBetas, updates.policy.checksAutomatically,
+           isAvailable, !updater.sessionInProgress {
+            updater.checkForUpdatesInBackground()
+        }
+        includedBetas = updates.includesBetas
         // A pending update follows a policy change straight away.
         if installNow != nil {
             handleReadyUpdate()
@@ -128,9 +137,13 @@ final class UpdateController: NSObject, ObservableObject {
 // MARK: - Sparkle delegates
 
 extension UpdateController: SPUUpdaterDelegate {
-    /// Lets the update feed be pointed elsewhere for testing.
+    /// The feed to read instead of the usual one, `SUFeedURL`.
     nonisolated func feedURLString(for updater: SPUUpdater) -> String? {
-        ProcessInfo.processInfo.environment["TOPNOTCHSH_UPDATE_FEED"]
+        // Lets the feed be pointed elsewhere for testing.
+        if let testFeed = ProcessInfo.processInfo.environment["TOPNOTCHSH_UPDATE_FEED"] { return testFeed }
+        return MainActor.assumeIsolated {
+            settings.settings.updates.includesBetas ? Bundle.main.object(forInfoDictionaryKey: "BetaFeedURL") as? String : nil
+        }
     }
 
     /// Called when an automatically downloaded update is ready. Without our
@@ -142,10 +155,23 @@ extension UpdateController: SPUUpdaterDelegate {
         immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
     ) -> Bool {
         MainActor.assumeIsolated {
+            guard settings.settings.updates.policy.downloadsAutomatically else {
+                hasUpdateToAskAbout = true
+                return false
+            }
             readyVersion = item.displayVersionString
             installNow = immediateInstallHandler
             handleReadyUpdate()
-            return settings.settings.updates.policy.downloadsAutomatically
+            return true
+        }
+    }
+
+    /// Checking again makes Sparkle ask about the update it just downloaded.
+    nonisolated func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        MainActor.assumeIsolated {
+            guard hasUpdateToAskAbout else { return }
+            hasUpdateToAskAbout = false
+            updater.checkForUpdates()
         }
     }
 }
